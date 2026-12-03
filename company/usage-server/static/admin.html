@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>T3 Code 用量统计</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <main id="login" class="login" hidden>
+      <form id="login-form" class="card login-card">
+        <h1>T3 Code 用量统计</h1>
+        <label for="password">管理密码</label>
+        <input id="password" type="password" autocomplete="current-password" required />
+        <button type="submit" class="primary">登录</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+    </main>
+
+    <main id="app" class="app" hidden>
+      <header class="topbar">
+        <h1>T3 Code 用量统计</h1>
+        <div class="filters" role="group" aria-label="时间范围">
+          <button type="button" data-range="today">今天</button>
+          <button type="button" data-range="7">近 7 天</button>
+          <button type="button" data-range="30">近 30 天</button>
+          <button type="button" data-range="month">本月</button>
+          <button type="button" data-range="lastmonth">上月</button>
+          <label class="date">从 <input id="from" type="date" /></label>
+          <label class="date">到 <input id="to" type="date" /></label>
+        </div>
+        <div class="actions">
+          <a id="export" class="button" href="#">导出 CSV</a>
+          <button type="button" id="logout">退出</button>
+        </div>
+      </header>
+
+      <section class="kpis" id="kpis" aria-label="汇总"></section>
+
+      <section class="card">
+        <h2>每日总 token</h2>
+        <p class="hint">总 token = 输入（含缓存命中）+ 输出。鼠标移到柱子上看明细。</p>
+        <div id="chart" class="chart"></div>
+      </section>
+
+      <section class="card">
+        <h2>按人统计</h2>
+        <div class="table-wrap"><table id="people-table"></table></div>
+      </section>
+
+      <section class="card">
+        <h2>每人每天</h2>
+        <div class="table-wrap"><table id="matrix-table"></table></div>
+      </section>
+
+      <section class="card">
+        <h2>按模型统计</h2>
+        <div class="table-wrap"><table id="model-table"></table></div>
+      </section>
+
+      <section class="card">
+        <h2>人员与激活码</h2>
+        <form id="add-form" class="add-form">
+          <label>姓名 <input name="name" required maxlength="60" /></label>
+          <label>备注 <input name="note" maxlength="200" placeholder="部门等，可不填" /></label>
+          <label>设备上限 <input name="maxDevices" type="number" min="1" max="20" value="3" /></label>
+          <button type="submit" class="primary">新增并生成激活码</button>
+        </form>
+        <p id="add-result" class="notice" role="status"></p>
+        <div id="people-admin"></div>
+      </section>
+    </main>
+
+    <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+    <script src="app.js"></script>
+  </body>
+</html>

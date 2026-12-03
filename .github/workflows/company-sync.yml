@@ -1,0 +1,174 @@
+name: Company upstream sync
+
+# 每天检查上游 pingdotgg/t3code 的最新正式版。比公司版用的新，就合并进 company 分支，
+# 把 company/UPSTREAM_VERSION 改成新版本、REVISION 归零，然后自动触发公司版发版。
+#
+# 上游每次发版几乎都会改 .github/workflows，而 GitHub 自带的令牌不能推送这类改动，
+# 所以需要仓库 secret SYNC_TOKEN（细粒度令牌，只授权本仓库：Contents、Workflows 读写），
+# 设置方法见 company/README.md。合并有冲突时这里会失败并说明冲突文件，不会推送任何东西。
+#
+# 同时把上游自带的工作流保持停用：它们是给 pingdotgg/t3code 用的，在这里跑只会失败。
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 北京时间每天 9:17
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: company-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync upstream release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM_REPOSITORY: pingdotgg/t3code
+      BRANCH: company
+    steps:
+      - name: Keep upstream workflows disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100" \
+            --jq '.workflows[]
+              | select(.state == "active")
+              | select(.path | startswith(".github/workflows/"))
+              | select(.path | startswith(".github/workflows/company-") | not)
+              | "\(.id) \(.path)"' |
+            while read -r id path; do
+              echo "停用上游工作流 $path"
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
+            done
+
+      - name: Compare versions
+        id: compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$UPSTREAM_REPOSITORY/releases/latest" --jq .tag_name)"
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::上游最新正式版的标签不是 vX.Y.Z：${tag}"
+            exit 1
+          fi
+          latest="${BASH_REMATCH[1]}"
+          current="$(gh api "repos/$GITHUB_REPOSITORY/contents/company/UPSTREAM_VERSION?ref=$BRANCH" --jq .content | base64 -d | tr -d '[:space:]')"
+          echo "公司版基于上游 ${current}，上游最新正式版 ${latest}"
+          newest="$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n 1)"
+          if [[ "$latest" == "$current" || "$newest" == "$current" ]]; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "公司版已经基于上游最新正式版 ${current}，不用同步。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+
+      - name: Merge upstream release
+        if: steps.compare.outputs.needed == 'true'
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          TAG: ${{ steps.compare.outputs.tag }}
+          VERSION: ${{ steps.compare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git remote add upstream "${GITHUB_SERVER_URL}/${UPSTREAM_REPOSITORY}.git"
+          git fetch -q --filter=blob:none --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          git fetch -q --filter=blob:none --no-tags upstream "refs/tags/$TAG:refs/tags/$TAG"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout -q -B "$BRANCH" "origin/$BRANCH"
+
+          if ! git merge --no-ff --no-commit "$TAG" > merge.log 2>&1; then
+            cat merge.log
+            conflicts="$(git diff --name-only --diff-filter=U || true)"
+            {
+              echo "## 合并上游 $TAG 有冲突，需要手动处理"
+              echo
+              echo "冲突文件："
+              echo
+              echo '```'
+              echo "$conflicts"
+              echo '```'
+              echo
+              echo "公司版代码没有改动。处理方法见 company/README.md 的「合并冲突」。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort || true
+            exit 1
+          fi
+          cat merge.log
+          rm -f merge.log
+          printf '%s\n' "$VERSION" > company/UPSTREAM_VERSION
+          printf '0\n' > company/REVISION
+          git add company/UPSTREAM_VERSION company/REVISION
+          git commit -q -m "同步上游 $TAG"
+          git log --oneline -3
+
+      - name: Push company branch
+        id: push
+        if: steps.compare.outputs.needed == 'true'
+        shell: bash
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          FALLBACK_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.compare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          token="${SYNC_TOKEN:-$FALLBACK_TOKEN}"
+          auth="$(printf 'x-access-token:%s' "$token" | base64 -w0)"
+          echo "::add-mask::$auth"
+          if git -c http.extraheader="AUTHORIZATION: basic $auth" push origin "HEAD:refs/heads/$BRANCH"; then
+            echo "used_sync_token=$([[ -n "$SYNC_TOKEN" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "## 已同步上游 $TAG，正在构建公司版" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ -z "$SYNC_TOKEN" ]]; then
+            {
+              echo "## 已合并上游 $TAG，但推送被拒绝"
+              echo
+              echo "仓库还没有 SYNC_TOKEN。上游这次改了 .github/workflows 下的文件，GitHub 自带的令牌不能推送这类改动。"
+              echo "按 company/README.md 的「自动同步上游」添加 SYNC_TOKEN，然后重新运行这个工作流。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## 推送失败，请检查 SYNC_TOKEN 是否过期、是否有本仓库 Contents 和 Workflows 的写权限" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 1
+
+      # A push made with GITHUB_TOKEN starts no workflows, so ask for the release directly.
+      - name: Start company release
+        if: steps.push.outcome == 'success' && steps.push.outputs.used_sync_token != 'true'
+        shell: bash
+        run: gh workflow run company-release.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+
+      # New upstream workflows register a few seconds after the push.
+      - name: Wait for new workflows to register
+        if: steps.push.outcome == 'success'
+        shell: bash
+        run: sleep 30
+
+      - name: Keep new upstream workflows disabled
+        if: steps.push.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100" \
+            --jq '.workflows[]
+              | select(.state == "active")
+              | select(.path | startswith(".github/workflows/"))
+              | select(.path | startswith(".github/workflows/company-") | not)
+              | "\(.id) \(.path)"' |
+            while read -r id path; do
+              echo "停用上游工作流 $path"
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
+            done

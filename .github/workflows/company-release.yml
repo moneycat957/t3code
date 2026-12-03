@@ -1,0 +1,225 @@
+name: Company release
+
+# 公司版发版：构建 Windows x64 安装包，发布到本仓库的 Releases。
+# 已安装的客户端按 Releases 里最新的 latest.yml 自动更新。
+#
+# 版本号：上游 X.Y.Z + company/REVISION → X.Y.(Z*100+REVISION)，例如 0.1.13 + 0 → 0.1.1300。
+# 改了公司版代码要发新版：把 company/REVISION 加 1 再推送。同步上游时 REVISION 归零。
+# 构建方式照搬上游 release-desktop.yml 的 Windows 任务：在 Linux 上交叉编译，不签名。
+
+on:
+  push:
+    branches: [company]
+    paths:
+      - company/UPSTREAM_VERSION
+      - company/REVISION
+  workflow_dispatch:
+    inputs:
+      replace_assets:
+        description: 这个版本已经发布过时，重新构建并覆盖安装包
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: company-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUST_TARGET: x86_64-pc-windows-msvc
+    steps:
+      # Same as upstream: actions/checkout's cleanup trips over the orphaned gitlinks in .repos.
+      - name: Checkout
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream="$(tr -d '[:space:]' < company/UPSTREAM_VERSION)"
+          revision="$(tr -d '[:space:]' < company/REVISION)"
+          if [[ ! "$upstream" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error file=company/UPSTREAM_VERSION::应为 X.Y.Z，实际是 '${upstream}'"
+            exit 1
+          fi
+          major="${BASH_REMATCH[1]}"
+          minor="${BASH_REMATCH[2]}"
+          patch="${BASH_REMATCH[3]}"
+          if [[ ! "$revision" =~ ^[0-9]{1,2}$ ]]; then
+            echo "::error file=company/REVISION::应为 0 到 99，实际是 '${revision}'"
+            exit 1
+          fi
+          version="$major.$minor.$(( 10#$patch * 100 + 10#$revision ))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          echo "公司版 ${version}（上游 ${upstream}，公司修订 ${revision}）"
+
+      - name: Check existing release
+        id: existing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          REPLACE: ${{ inputs.replace_assets == true }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [[ "$REPLACE" == "true" ]]; then
+              echo "mode=replace" >> "$GITHUB_OUTPUT"
+            else
+              echo "mode=skip" >> "$GITHUB_OUTPUT"
+              echo "${TAG} 已经发布过，这次不构建。要发新版请把 company/REVISION 加 1。" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "mode=create" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup dependencies
+        if: steps.existing.outputs.mode != 'skip'
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Typecheck server and desktop
+        if: steps.existing.outputs.mode != 'skip'
+        run: vp run --filter t3 --filter @t3tools/desktop typecheck
+
+      - name: Test company usage counting
+        if: steps.existing.outputs.mode != 'skip'
+        working-directory: apps/server
+        run: vp test run src/company
+
+      - name: Cache resource monitor
+        if: steps.existing.outputs.mode != 'skip'
+        id: resource_monitor_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/${{ env.RUST_TARGET }}/release/t3-resource-monitor.exe
+          key: resource-monitor-${{ env.RUST_TARGET }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust
+        if: steps.existing.outputs.mode != 'skip' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ env.RUST_TARGET }}
+
+      - name: Install cargo-xwin
+        if: steps.existing.outputs.mode != 'skip' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-xwin@0.23.1
+
+      - name: Build resource monitor
+        if: steps.existing.outputs.mode != 'skip' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        run: cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$RUST_TARGET"
+
+      # Upstream preview builds take the public Clerk and relay ids from .env.example too.
+      - name: Load public relay config
+        if: steps.existing.outputs.mode != 'skip'
+        shell: bash
+        run: |
+          set -euo pipefail
+          env_example() { sed -n "s|^T3CODE_$1=||p" .env.example; }
+          {
+            echo "T3CODE_CLERK_PUBLISHABLE_KEY=$(env_example CLERK_PUBLISHABLE_KEY)"
+            echo "T3CODE_CLERK_JWT_TEMPLATE=$(env_example CLERK_JWT_TEMPLATE)"
+            echo "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=$(env_example CLERK_CLI_OAUTH_CLIENT_ID)"
+            echo "T3CODE_RELAY_URL=$(env_example RELAY_URL)"
+          } >> "$GITHUB_ENV"
+
+      - name: Align package versions
+        if: steps.existing.outputs.mode != 'skip'
+        run: node scripts/update-release-package-versions.ts "${{ steps.version.outputs.version }}"
+
+      - name: Build JS bundle
+        if: steps.existing.outputs.mode != 'skip'
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: vp run build:desktop:bundle
+
+      - name: Build Windows installer
+        if: steps.existing.outputs.mode != 'skip'
+        shell: bash
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+        run: |
+          vp run dist:desktop:artifact \
+            --platform win \
+            --target nsis \
+            --arch x64 \
+            --build-version "${{ steps.version.outputs.version }}" \
+            --skip-build \
+            --verbose
+
+      # The unpacked app, for trying a build without installing it. Kept briefly.
+      - name: Upload unpacked app
+        if: steps.existing.outputs.mode != 'skip'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3code-company-${{ steps.version.outputs.version }}-win-unpacked
+          path: release/win-unpacked
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Publish release
+        if: steps.existing.outputs.mode != 'skip'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.existing.outputs.mode }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          UPSTREAM: ${{ steps.version.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          installers=(release/*.exe)
+          if [[ ${#installers[@]} -ne 1 ]]; then
+            echo "::error::应该正好有一个安装包，实际有 ${#installers[@]} 个"
+            ls -la release
+            exit 1
+          fi
+          if [[ ! -f release/latest.yml ]]; then
+            echo "::error::没有生成 release/latest.yml，客户端将无法自动更新"
+            ls -la release
+            exit 1
+          fi
+          files=("${installers[@]}" release/*.blockmap release/latest.yml)
+          if [[ "$MODE" == "replace" ]]; then
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            notes="基于上游 T3 Code v${UPSTREAM}，加上公司用量统计。
+
+          - 新同事：下载下面的 .exe 安装，第一次打开时输入管理员给的激活码。
+          - 已经装过的电脑会自动更新，不用重新下载。
+          - 安装包没有代码签名，Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。"
+            gh release create "$TAG" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "T3 Code 公司版 $VERSION" \
+              --notes "$notes" \
+              --latest
+          fi
+          {
+            echo "## 已发布 $TAG"
+            echo
+            for file in "${files[@]}"; do echo "- $(basename "$file")"; done
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,20 @@
+[Unit]
+Description=T3 Code company usage collector
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/t3usage
+EnvironmentFile=/home/ubuntu/t3usage/.env
+ExecStart=/usr/bin/python3 -I -X utf8 /home/ubuntu/t3usage/t3usage.py serve
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/ubuntu/t3usage/data
+
+[Install]
+WantedBy=multi-user.target
