@@ -68,7 +68,7 @@ const report = (
             instanceId: ProviderInstanceId.make(options.driver ?? "codex"),
             model: options.selectedModel,
           },
-        } as ProviderTurnReport["context"],
+        } as NonNullable<ProviderTurnReport["context"]>,
       }),
 });
 

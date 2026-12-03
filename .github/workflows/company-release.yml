@@ -96,8 +96,10 @@ jobs:
         if: steps.existing.outputs.mode != 'skip'
         uses: ./.github/actions/setup-ci-deps
 
-      # One package at a time, so a failure in one still shows the other's result. Upstream code
-      # prints hundreds of "suggestion" lines; the log below keeps everything else.
+      # One package at a time, so a failure in one still shows the other's result.
+      # The checker (tsrs) prints hundreds of upstream "suggestion" lines, and its output through
+      # `vp run` is sometimes cut short before the errors; the exit code is what counts. On a
+      # failure, a direct run lists the errors in one-line form.
       # A failed typecheck still builds (for testing) but does not publish.
       - name: Typecheck server and desktop
         id: typecheck
@@ -106,18 +108,31 @@ jobs:
         shell: bash
         run: |
           status=0
-          for pkg in t3 @t3tools/desktop; do
-            log="$RUNNER_TEMP/typecheck-$(printf '%s' "$pkg" | tr -c 'a-zA-Z0-9' '_').log"
+          tool="$GITHUB_WORKSPACE/node_modules/.bin/effect-tsgo"
+          for entry in t3:apps/server @t3tools/desktop:apps/desktop; do
+            pkg="${entry%%:*}"
+            dir="${entry#*:}"
+            log="$RUNNER_TEMP/typecheck-${dir//\//-}.log"
             if vp run --filter "$pkg" typecheck > "$log" 2>&1; then
               echo "$pkg: typecheck passed"
             else
               code=$?
               status=1
               echo "::error::$pkg typecheck exited with code $code"
+              (cd "$dir" && "$tool" tsrs --noEmit) > "$log.direct" 2>&1 || true
+              grep -E -A6 '\): error TS[0-9]+' "$log.direct" | head -n 150 || true
+              grep -E -A12 '^Found [0-9]+ errors?' "$log" "$log.direct" || true
             fi
-            grep -v -E ' - suggestion TS[0-9]+:|^[0-9]+ |^[[:space:]]*~+[[:space:]]*$|^[[:space:]]*$' "$log" | tail -n 60 || true
           done
           exit "$status"
+
+      - name: Upload typecheck logs
+        if: steps.typecheck.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typecheck-logs
+          path: ${{ runner.temp }}/typecheck-*
+          retention-days: 3
 
       - name: Test company usage counting
         if: steps.existing.outputs.mode != 'skip'
@@ -179,7 +194,10 @@ jobs:
         env:
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+          # Keeps the staging folder, whose dist/win-unpacked is the app the installer packs.
+          T3CODE_DESKTOP_KEEP_STAGE: "true"
         run: |
+          set -euo pipefail
           vp run dist:desktop:artifact \
             --platform win \
             --target nsis \
@@ -187,6 +205,13 @@ jobs:
             --build-version "${{ steps.version.outputs.version }}" \
             --skip-build \
             --verbose
+          shopt -s nullglob
+          unpacked=(/tmp/t3code-desktop-win-stage-*/app/dist/win-unpacked)
+          if [[ ${#unpacked[@]} -eq 1 ]]; then
+            mv "${unpacked[0]}" "$RUNNER_TEMP/win-unpacked"
+          else
+            echo "::warning::找到 ${#unpacked[@]} 个解压版程序目录，测试包不上传"
+          fi
 
       # The unpacked app, for trying a build without installing it. Kept briefly.
       - name: Upload unpacked app
@@ -194,7 +219,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: t3code-company-${{ steps.version.outputs.version }}-win-unpacked
-          path: release/win-unpacked
+          path: ${{ runner.temp }}/win-unpacked
           if-no-files-found: warn
           retention-days: 3
 

@@ -346,8 +346,12 @@ export const layerProviderTurnAnalytics = Layer.effect(
     const company = yield* make;
     return {
       runStarted: upstream.runStarted,
-      turnCompleted: (report: ProviderUsageAnalytics.ProviderTurnReport) =>
-        upstream.turnCompleted(report).pipe(Effect.andThen(company.record(report))),
+      turnCompleted: Effect.fn("CompanyUsage.turnCompleted")(function* (
+        report: ProviderUsageAnalytics.ProviderTurnReport,
+      ) {
+        yield* upstream.turnCompleted(report);
+        yield* company.record(report);
+      }),
       runSettled: upstream.runSettled,
     };
   }),
