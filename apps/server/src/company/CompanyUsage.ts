@@ -122,11 +122,17 @@ export function parseActivation(raw: string, fallbackServerUrl: string): Activat
   }
 }
 
-export function localDateKey(epochMillis: number): string {
-  const date = new Date(epochMillis);
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
+// en-CA formats a day as YYYY-MM-DD. Without a time zone it uses the machine's, which is
+// what colleagues see as "today".
+const DAY_FORMAT = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+const localDayFormat = new Intl.DateTimeFormat("en-CA", DAY_FORMAT);
+
+export function localDateKey(epochMillis: number, timeZone?: string): string {
+  const format =
+    timeZone === undefined
+      ? localDayFormat
+      : new Intl.DateTimeFormat("en-CA", { ...DAY_FORMAT, timeZone });
+  return format.format(epochMillis);
 }
 
 export interface TurnCounts {
@@ -196,6 +202,8 @@ export function addTurn(ledger: Ledger, turn: TurnCounts, nowMillis: number): Le
   };
 }
 
+export const serializeLedger = (ledger: Ledger): string => JSON.stringify(ledger);
+
 export function reportPayload(ledger: Ledger, dates: ReadonlyArray<string>) {
   return dates.flatMap((date) =>
     Object.entries(ledger.days[date] ?? {}).map(([modelKey, counts]) => {
@@ -214,9 +222,7 @@ export const make = Effect.gen(function* () {
   const companyDir = path.join(config.baseDir, "company");
   const ledgerPath = path.join(companyDir, "usage-ledger.json");
   const activationPath = path.join(companyDir, "activation.json");
-  const fallbackServerUrl = (
-    process.env.T3CODE_COMPANY_SERVER_URL?.trim() || DEFAULT_COMPANY_SERVER_URL
-  ).replace(/\/+$/, "");
+  const tempLedgerPath = `${ledgerPath}.tmp`;
 
   const initial = yield* fs.readFileString(ledgerPath).pipe(
     Effect.map(parseLedger),
@@ -226,20 +232,22 @@ export const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const revokedRef = yield* Ref.make(false);
 
-  const persist = (ledger: Ledger) =>
-    Effect.gen(function* () {
+  const persist = Effect.fn("CompanyUsage.persist")(
+    function* (ledger: Ledger) {
       yield* fs.makeDirectory(companyDir, { recursive: true });
-      const tempPath = `${ledgerPath}.tmp`;
-      yield* fs.writeFileString(tempPath, JSON.stringify(ledger));
-      yield* fs.rename(tempPath, ledgerPath);
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("company usage: failed to save the usage ledger", { cause }),
+      yield* fs.writeFileString(tempLedgerPath, serializeLedger(ledger));
+      yield* fs.rename(tempLedgerPath, ledgerPath);
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("company usage: failed to save the usage ledger", { cause }),
+        ),
       ),
-    );
+  );
 
-  const record = (report: ProviderUsageAnalytics.ProviderTurnReport) =>
-    Effect.gen(function* () {
+  const record = Effect.fn("CompanyUsage.record")(
+    function* (report: ProviderUsageAnalytics.ProviderTurnReport) {
       const now = yield* Clock.currentTimeMillis;
       const turn = turnCounts(report, now);
       if (turn === undefined) return;
@@ -247,10 +255,19 @@ export const make = Effect.gen(function* () {
       if (next === undefined) return;
       yield* Ref.set(ledgerRef, next);
       yield* persist(next);
-    }).pipe(lock.withPermit);
+    },
+    (effect) =>
+      effect.pipe(
+        lock.withPermit,
+        Effect.catchCause((cause) =>
+          Effect.logWarning("company usage: failed to count a turn", { cause }),
+        ),
+      ),
+  );
 
   const readActivation = fs.readFileString(activationPath).pipe(
-    Effect.map((raw) => parseActivation(raw, fallbackServerUrl)),
+    // The desktop app stores the server address with the activation.
+    Effect.map((raw) => parseActivation(raw, DEFAULT_COMPANY_SERVER_URL)),
     Effect.orElseSucceed(() => undefined),
   );
 
@@ -315,14 +332,7 @@ export const make = Effect.gen(function* () {
   );
   yield* Effect.addFinalizer(() => report.pipe(Effect.timeout(SHUTDOWN_SEND_TIMEOUT), Effect.ignore));
 
-  return {
-    record: (report: ProviderUsageAnalytics.ProviderTurnReport) =>
-      record(report).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("company usage: failed to count a turn", { cause }),
-        ),
-      ),
-  };
+  return { record };
 });
 
 /**

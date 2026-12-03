@@ -435,14 +435,17 @@ const startup = Effect.gen(function* () {
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
   // Company fork: colleagues activate once with a code before the backend starts.
-  const companyActivated = yield* Effect.promise(() =>
+  const companyActivation = yield* Effect.promise(() =>
     CompanyActivation.ensureCompanyActivation({
       baseDir: environment.baseDir,
       appVersion: environment.appVersion,
       isDevelopment: environment.isDevelopment,
     }),
   );
-  if (!companyActivated) {
+  if (companyActivation.kind === "check-failed") {
+    yield* Effect.logError("company activation check failed", companyActivation.error);
+  }
+  if (companyActivation.kind === "cancelled") {
     yield* electronApp.quit;
     return;
   }

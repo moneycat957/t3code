@@ -96,9 +96,15 @@ jobs:
         if: steps.existing.outputs.mode != 'skip'
         uses: ./.github/actions/setup-ci-deps
 
+      # One package at a time, so a failure in one still shows the other's errors.
       - name: Typecheck server and desktop
         if: steps.existing.outputs.mode != 'skip'
-        run: vp run --filter t3 --filter @t3tools/desktop typecheck
+        shell: bash
+        run: |
+          status=0
+          vp run --filter t3 typecheck || status=1
+          vp run --filter @t3tools/desktop typecheck || status=1
+          exit "$status"
 
       - name: Test company usage counting
         if: steps.existing.outputs.mode != 'skip'

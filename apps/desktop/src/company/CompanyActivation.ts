@@ -4,14 +4,13 @@
  * `<baseDir>/company/activation.json`; the bundled server reads it to report token usage.
  *
  * Plain Electron/Node code on purpose: no preload or IPC, so upstream merges stay trivial.
- * The window talks to the main process by opening `t3-company-activate://submit?code=...`,
- * which the window-open handler intercepts.
+ * The window talks to the main process by opening `t3-company-activate://submit?code=...`
+ * and `t3-company-activate://done`, which the window-open handler intercepts.
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Runs before the Effect services are needed.
 import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Runs before the Effect services are needed.
 import * as NodeFS from "node:fs/promises";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Runs before the Effect services are needed.
 import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Runs before the Effect services are needed.
 import * as NodePath from "node:path";
@@ -20,6 +19,7 @@ import * as Electron from "electron";
 
 export const DEFAULT_COMPANY_SERVER_URL = "http://119.28.161.112/t3usage";
 const SUBMIT_URL_PREFIX = "t3-company-activate://submit";
+const DONE_URL = "t3-company-activate://done";
 const STATUS_TIMEOUT_MS = 5_000;
 const ACTIVATE_TIMEOUT_MS = 20_000;
 
@@ -28,7 +28,6 @@ interface StoredActivation {
   readonly deviceToken?: string;
   readonly personName?: string;
   readonly serverUrl?: string;
-  readonly activatedAt?: string;
 }
 
 export interface CompanyActivationOptions {
@@ -54,7 +53,6 @@ async function readActivation(filePath: string): Promise<StoredActivation | unde
       ...(typeof record.deviceToken === "string" ? { deviceToken: record.deviceToken } : {}),
       ...(typeof record.personName === "string" ? { personName: record.personName } : {}),
       ...(typeof record.serverUrl === "string" ? { serverUrl: record.serverUrl } : {}),
-      ...(typeof record.activatedAt === "string" ? { activatedAt: record.activatedAt } : {}),
     };
   } catch {
     return undefined;
@@ -158,7 +156,11 @@ const ACTIVATION_PAGE = `<!doctype html>
     window.open("${SUBMIT_URL_PREFIX}?code=" + encodeURIComponent(code));
   });
   window.__t3Fail = (text) => { setBusy(false); msg.className = "error"; msg.textContent = text; input.focus(); input.select(); };
-  window.__t3Done = (name) => { msg.className = "ok"; msg.textContent = "激活成功，" + name + "，正在启动 T3 Code…"; };
+  window.__t3Done = (name) => {
+    msg.className = "ok";
+    msg.textContent = "激活成功，" + name + "，正在启动 T3 Code…";
+    setTimeout(() => window.open("${DONE_URL}"), 900);
+  };
   window.__t3Notice = (text) => { msg.className = "error"; msg.textContent = text; };
 </script>
 </body>
@@ -236,7 +238,11 @@ function promptForActivation(input: {
 
     activationWindow.webContents.on("will-navigate", (event) => event.preventDefault());
     activationWindow.webContents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith(SUBMIT_URL_PREFIX) && !busy) {
+      if (url === DONE_URL && activated) {
+        void Promise.resolve().then(() => {
+          if (!activationWindow.isDestroyed()) activationWindow.close();
+        });
+      } else if (url.startsWith(SUBMIT_URL_PREFIX) && !busy) {
         busy = true;
         const code = new URL(url).searchParams.get("code")?.trim() ?? "";
         void activate(code, input.deviceId, input.serverUrl, input.appVersion).then(
@@ -252,7 +258,6 @@ function promptForActivation(input: {
                 deviceToken: result.token,
                 personName: result.personName,
                 serverUrl: input.serverUrl,
-                activatedAt: new Date().toISOString(),
               });
             } catch {
               busy = false;
@@ -261,9 +266,6 @@ function promptForActivation(input: {
             }
             activated = true;
             run(`window.__t3Done(${JSON.stringify(result.personName)})`);
-            setTimeout(() => {
-              if (!activationWindow.isDestroyed()) activationWindow.close();
-            }, 900);
           },
         );
       }
@@ -278,12 +280,20 @@ function promptForActivation(input: {
   });
 }
 
-/**
- * Resolves `true` when the app may continue starting, `false` when the user closed the
- * activation window without activating (the caller quits).
- */
-export async function ensureCompanyActivation(options: CompanyActivationOptions): Promise<boolean> {
-  if (options.isDevelopment && process.env.T3CODE_COMPANY_ACTIVATION !== "on") return true;
+export type CompanyActivationResult =
+  /** Activated, or the server was unreachable: start normally. */
+  | { readonly kind: "ready" }
+  /** The colleague closed the activation window without activating: quit. */
+  | { readonly kind: "cancelled" }
+  /** Something unexpected broke the check: log it and start normally. */
+  | { readonly kind: "check-failed"; readonly error: unknown };
+
+export async function ensureCompanyActivation(
+  options: CompanyActivationOptions,
+): Promise<CompanyActivationResult> {
+  if (options.isDevelopment && process.env.T3CODE_COMPANY_ACTIVATION !== "on") {
+    return { kind: "ready" };
+  }
   try {
     const activationPath = NodePath.join(options.baseDir, "company", "activation.json");
     const stored = await readActivation(activationPath);
@@ -293,20 +303,20 @@ export async function ensureCompanyActivation(options: CompanyActivationOptions)
     if (stored?.deviceToken) {
       const status = await checkStatus(stored, serverUrl);
       // Offline starts keep working; usage is uploaded once the server is reachable again.
-      if (status !== "revoked") return true;
+      if (status !== "revoked") return { kind: "ready" };
       await writeActivation(activationPath, { deviceId: stored.deviceId });
       notice = "这台电脑已被管理员移除，或激活码已停用，请重新输入激活码";
     }
 
-    return await promptForActivation({
+    const activated = await promptForActivation({
       activationPath,
       deviceId: stored?.deviceId ?? NodeCrypto.randomUUID(),
       serverUrl: stored?.deviceToken ? serverUrl : serverUrlFromEnv(),
       appVersion: options.appVersion,
       ...(notice === undefined ? {} : { notice }),
     });
+    return activated ? { kind: "ready" } : { kind: "cancelled" };
   } catch (error) {
-    console.error("[company] activation check failed", error);
-    return true;
+    return { kind: "check-failed", error };
   }
 }
