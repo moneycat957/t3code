@@ -96,14 +96,27 @@ jobs:
         if: steps.existing.outputs.mode != 'skip'
         uses: ./.github/actions/setup-ci-deps
 
-      # One package at a time, so a failure in one still shows the other's errors.
+      # One package at a time, so a failure in one still shows the other's result. Upstream code
+      # prints hundreds of "suggestion" lines; the log below keeps everything else.
+      # A failed typecheck still builds (for testing) but does not publish.
       - name: Typecheck server and desktop
+        id: typecheck
         if: steps.existing.outputs.mode != 'skip'
+        continue-on-error: true
         shell: bash
         run: |
           status=0
-          vp run --filter t3 typecheck || status=1
-          vp run --filter @t3tools/desktop typecheck || status=1
+          for pkg in t3 @t3tools/desktop; do
+            log="$RUNNER_TEMP/typecheck-$(printf '%s' "$pkg" | tr -c 'a-zA-Z0-9' '_').log"
+            if vp run --filter "$pkg" typecheck > "$log" 2>&1; then
+              echo "$pkg: typecheck passed"
+            else
+              code=$?
+              status=1
+              echo "::error::$pkg typecheck exited with code $code"
+            fi
+            grep -v -E ' - suggestion TS[0-9]+:|^[0-9]+ |^[[:space:]]*~+[[:space:]]*$|^[[:space:]]*$' "$log" | tail -n 60 || true
+          done
           exit "$status"
 
       - name: Test company usage counting
@@ -185,8 +198,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
 
+      - name: Report skipped publish
+        if: steps.existing.outputs.mode != 'skip' && steps.typecheck.outcome != 'success'
+        run: echo "## 类型检查没通过，这次只上传了测试用的程序包，没有发布" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Publish release
-        if: steps.existing.outputs.mode != 'skip'
+        if: steps.existing.outputs.mode != 'skip' && steps.typecheck.outcome == 'success'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
