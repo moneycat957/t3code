@@ -254,7 +254,7 @@ jobs:
           if [[ "$MODE" == "replace" ]]; then
             gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            notes="基于上游 T3 Code v${UPSTREAM}，加上公司用量统计。
+            notes="基于上游 T3 Code v${UPSTREAM} 的公司内部版本，默认中文界面。
 
           - 新同事：下载下面的 .exe 安装，第一次打开时输入管理员给的激活码。
           - 已经装过的电脑会自动更新，不用重新下载。

@@ -13,8 +13,12 @@
   启动 40 秒后、之后每 30 分钟发到服务器。只发日期、提供方、模型名和数量，
   不发对话内容、代码和文件路径。发不出去就留在本地，下次补发。Windows 上关程序时
   后台进程是被直接结束的，最后半小时内的用量要等下次启动后 40 秒才发出。
-- 上游文件只改了两处：`apps/server/src/server.ts`（换成带上报的统计层）和
-  `apps/desktop/src/app/DesktopApp.ts`（启动前检查激活），所以同步上游很少冲突。
+- **默认中文界面**：界面语言设置的默认值从英文改成简体中文，同事可以在设置里改回别的语言。
+- 上游文件只改了四处，每处几行，所以同步上游很少冲突：
+  - `apps/server/src/server.ts`：换成带上报的统计层
+  - `apps/desktop/src/app/DesktopApp.ts`：启动前检查激活
+  - `packages/contracts/src/settings.ts`：界面语言默认 `zh`
+  - `apps/desktop/src/window/DesktopApplicationMenu.ts`：还没保存过设置时，桌面菜单也用默认语言
 
 ## 后台
 

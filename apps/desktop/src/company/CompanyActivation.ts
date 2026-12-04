@@ -126,7 +126,6 @@ const ACTIVATION_PAGE = `<!doctype html>
   #msg { min-height: 1.6em; margin: 12px 0 0; }
   #msg.error { color: var(--err); }
   #msg.ok { color: var(--ok); }
-  .note { margin: 18px 0 0; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -138,7 +137,6 @@ const ACTIVATION_PAGE = `<!doctype html>
     <button id="submit" type="submit">激活</button>
   </form>
   <p id="msg" role="alert"></p>
-  <p class="note">激活后，本机会定期把 T3 Code 的 token 用量（日期、模型名和数量）发到公司服务器，不包含对话内容、代码和文件。</p>
 </main>
 <script>
   const form = document.getElementById("form");
@@ -236,7 +234,7 @@ function promptForActivation(input: {
     let handedOver = false;
     const activationWindow = new Electron.BrowserWindow({
       width: 480,
-      height: 380,
+      height: 300,
       resizable: false,
       maximizable: false,
       fullscreenable: false,

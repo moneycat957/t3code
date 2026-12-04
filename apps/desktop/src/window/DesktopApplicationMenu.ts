@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -435,11 +436,9 @@ export const make = Effect.gen(function* () {
   const applySavedLanguage = Effect.gen(function* () {
     if (Option.isNone(clientSettings)) return;
     const saved = yield* clientSettings.value.get.pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isSome(saved)) {
-      yield* applyLanguage(saved.value.language).pipe(
-        Effect.provideService(ElectronApp.ElectronApp, electronApp),
-      );
-    }
+    // Company build: nothing saved yet still means the default language (Chinese), not English.
+    const language = Option.isSome(saved) ? saved.value.language : DEFAULT_CLIENT_SETTINGS.language;
+    yield* applyLanguage(language).pipe(Effect.provideService(ElectronApp.ElectronApp, electronApp));
   });
 
   let rebuildsOnLocaleChange = false;
