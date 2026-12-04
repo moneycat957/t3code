@@ -206,6 +206,23 @@ async function activate(
   }
 }
 
+/**
+ * The app quits when its last window closes, and at this point the activation window is the
+ * only one. So it stays up ("正在启动…") until another window has been shown, then goes away.
+ */
+function destroyWhenAnotherWindowShows(activationWindow: Electron.BrowserWindow): void {
+  const onCreated = (_event: Electron.Event, window: Electron.BrowserWindow) => {
+    if (window === activationWindow) return;
+    const done = () => {
+      Electron.app.removeListener("browser-window-created", onCreated);
+      if (!activationWindow.isDestroyed()) activationWindow.destroy();
+    };
+    if (window.isVisible()) done();
+    else window.once("show", done);
+  };
+  Electron.app.on("browser-window-created", onCreated);
+}
+
 function promptForActivation(input: {
   readonly activationPath: string;
   readonly deviceId: string;
@@ -216,6 +233,7 @@ function promptForActivation(input: {
   return new Promise((resolve) => {
     let activated = false;
     let busy = false;
+    let handedOver = false;
     const activationWindow = new Electron.BrowserWindow({
       width: 480,
       height: 380,
@@ -235,13 +253,17 @@ function promptForActivation(input: {
     const run = (script: string) => {
       if (!activationWindow.isDestroyed()) void activationWindow.webContents.executeJavaScript(script).catch(() => {});
     };
+    const handOver = () => {
+      if (handedOver) return;
+      handedOver = true;
+      destroyWhenAnotherWindowShows(activationWindow);
+      resolve(true);
+    };
 
     activationWindow.webContents.on("will-navigate", (event) => event.preventDefault());
     activationWindow.webContents.setWindowOpenHandler(({ url }) => {
       if (url === DONE_URL && activated) {
-        void Promise.resolve().then(() => {
-          if (!activationWindow.isDestroyed()) activationWindow.close();
-        });
+        handOver();
       } else if (url.startsWith(SUBMIT_URL_PREFIX) && !busy) {
         busy = true;
         const code = new URL(url).searchParams.get("code")?.trim() ?? "";
@@ -274,6 +296,18 @@ function promptForActivation(input: {
     activationWindow.once("ready-to-show", () => {
       activationWindow.show();
       if (input.notice) run(`window.__t3Notice(${JSON.stringify(input.notice)})`);
+    });
+    // Closing it after a successful activation must not quit the app: hide it and carry on.
+    // A real quit (tray, shutdown) still closes it.
+    let appQuitting = false;
+    Electron.app.once("before-quit", () => {
+      appQuitting = true;
+    });
+    activationWindow.on("close", (event) => {
+      if (!activated || appQuitting) return;
+      event.preventDefault();
+      activationWindow.hide();
+      handOver();
     });
     activationWindow.on("closed", () => resolve(activated));
     void activationWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(ACTIVATION_PAGE)}`);
