@@ -139,6 +139,11 @@ jobs:
         working-directory: apps/server
         run: vp test run src/company
 
+      - name: Test company desktop switches
+        if: steps.existing.outputs.mode != 'skip'
+        working-directory: apps/desktop
+        run: vp test run src/company
+
       - name: Cache resource monitor
         if: steps.existing.outputs.mode != 'skip'
         id: resource_monitor_cache

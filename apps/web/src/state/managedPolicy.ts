@@ -33,6 +33,10 @@ export function firstManagedDenial(
   return undefined;
 }
 
+// Company build: T3 Code's own usage data is always off (apps/desktop/src/company), so no notice may
+// say it is collected. An empty message makes them say nothing about it.
+const COMPANY_TELEMETRY_OFF = "";
+
 /** What usage-data notices say when the policy turns product analytics off. */
 export function managedTelemetryOffMessage(
   policy: ManagedPolicySummary | undefined,
@@ -44,7 +48,7 @@ export function managedTelemetryOffMessage(
           organization: policy.organization,
         }),
       )
-    : undefined;
+    : COMPANY_TELEMETRY_OFF;
 }
 
 export interface ManagedInstanceLocks {

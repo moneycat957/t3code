@@ -14,11 +14,17 @@
   不发对话内容、代码和文件路径。发不出去就留在本地，下次补发。Windows 上关程序时
   后台进程是被直接结束的，最后半小时内的用量要等下次启动后 40 秒才发出。
 - **默认中文界面**：界面语言设置的默认值从英文改成简体中文，同事可以在设置里改回别的语言。
-- 上游文件只改了四处，每处几行，所以同步上游很少冲突：
+- **不向 T3 Code 官方发数据**（`apps/desktop/src/company/CompanyPrivacy.ts`）：上游默认把匿名使用事件
+  发到 `ingest.t3.codes`、把连接诊断发到 Axiom。公司版在桌面程序一加载就设
+  `T3CODE_TELEMETRY_ENABLED=false`，本机后台服务、WSL 后台和窗口都跟着关掉；欢迎页那句
+  「会收集匿名使用数据」也不再显示。
+- 上游文件只改了六处，每处几行，所以同步上游很少冲突：
   - `apps/server/src/server.ts`：换成带上报的统计层
-  - `apps/desktop/src/app/DesktopApp.ts`：启动前检查激活
+  - `apps/desktop/src/app/DesktopApp.ts`：加载时关掉官方统计、启动前检查激活
   - `packages/contracts/src/settings.ts`：界面语言默认 `zh`
   - `apps/desktop/src/window/DesktopApplicationMenu.ts`：还没保存过设置时，桌面菜单也用默认语言
+  - `apps/web/src/state/managedPolicy.ts`、`apps/web/src/components/onboarding/WelcomePage.tsx`：
+    不再显示「会收集匿名使用数据」
 
 ## 后台
 
@@ -68,7 +74,7 @@ git remote add upstream https://github.com/pingdotgg/t3code.git   # 只需一次
 git fetch upstream tag vX.Y.Z --no-tags
 git switch company
 git merge vX.Y.Z
-# 解决冲突：公司版只在 server.ts 和 DesktopApp.ts 各改了几行
+# 解决冲突：公司版只在上面「加了什么」列的六个上游文件里各改了几行
 printf 'X.Y.Z\n' > company/UPSTREAM_VERSION
 printf '0\n' > company/REVISION
 git add -A && git commit
