@@ -19,6 +19,10 @@ on:
         description: 这个版本已经发布过时，重新构建并覆盖安装包
         type: boolean
         default: false
+      dry_run:
+        description: 只构建、不发布（先试用：解压版程序在这次运行的 Artifacts 里）
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -79,9 +83,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           REPLACE: ${{ inputs.replace_assets == true }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "mode=dry-run" >> "$GITHUB_OUTPUT"
+            echo "试构建 ${TAG}：只构建，不发布。解压版程序在这次运行的 Artifacts 里。" >> "$GITHUB_STEP_SUMMARY"
+          elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             if [[ "$REPLACE" == "true" ]]; then
               echo "mode=replace" >> "$GITHUB_OUTPUT"
             else
@@ -233,7 +241,7 @@ jobs:
         run: echo "## 类型检查没通过，这次只上传了测试用的程序包，没有发布" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish release
-        if: steps.existing.outputs.mode != 'skip' && steps.typecheck.outcome == 'success'
+        if: steps.existing.outputs.mode != 'skip' && steps.existing.outputs.mode != 'dry-run' && steps.typecheck.outcome == 'success'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

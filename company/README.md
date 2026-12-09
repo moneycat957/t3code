@@ -42,6 +42,8 @@
 - 同步上游后自动发版，REVISION 归零。
 - 改了公司版代码要发新版：把 `company/REVISION` 加 1，推送到 `company` 分支。
 - 手动：Actions → Company release → Run workflow。
+- 试构建：Run workflow 时勾选「只构建、不发布」，可以选任意分支。解压版程序在这次运行的 Artifacts 里（保留 3 天），
+  先在自己电脑上试，没问题再推送到 `company` 正式发布。已安装的电脑只会更新到正式发布的版本。
 - 发版内容在本仓库 Releases：Windows x64 安装包 + `latest.yml`。已安装的客户端按它自动更新。
 - 安装包没有代码签名，Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
 
