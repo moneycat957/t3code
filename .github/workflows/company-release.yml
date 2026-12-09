@@ -1,11 +1,14 @@
 name: Company release
 
-# 公司版发版：构建 Windows x64 安装包，发布到本仓库的 Releases。
-# 已安装的客户端按 Releases 里最新的 latest.yml 自动更新。
+# 公司版发版：构建 Windows x64 安装包和 Mac 安装包（Apple 芯片 arm64、Intel x64 各一个），
+# 发布到本仓库的 Releases。
+# Windows 版按 Releases 里最新的 latest.yml 自动更新。Mac 版没有签名，macOS 不让它自己装更新，
+# 所以程序启动后查最新 Release，有新版就提示下载（apps/desktop/src/company/CompanyMacUpdates.ts）。
 #
 # 版本号：上游 X.Y.Z + company/REVISION → X.Y.(Z*100+REVISION)，例如 0.1.13 + 0 → 0.1.1300。
 # 改了公司版代码要发新版：把 company/REVISION 加 1 再推送。同步上游时 REVISION 归零。
-# 构建方式照搬上游 release-desktop.yml 的 Windows 任务：在 Linux 上交叉编译，不签名。
+# 构建方式照搬上游 release-desktop.yml：Windows 在 Linux 上交叉编译，Mac 在 GitHub 的 Mac 运行机上
+# 构建，都不签名。Mac 包构建后先在运行机上启动一次，激活窗口出不来就不发 Mac 包。
 #
 # 每次推送 company 分支都会运行，这个版本号已经发布过就直接跳过。不按改动的文件筛选：
 # 合并一次上游要改几千个文件，GitHub 只看前 300 个，会漏掉 company/ 下的版本号。
@@ -20,9 +23,13 @@ on:
         type: boolean
         default: false
       dry_run:
-        description: 只构建、不发布（先试用：解压版程序在这次运行的 Artifacts 里）
+        description: 只构建、不发布（先试用：程序包在这次运行的 Artifacts 里）
         type: boolean
         default: false
+      mac_test_code:
+        description: 试构建时在 Mac 运行机上测激活用的临时激活码（可不填；测完在后台删掉这个人）
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -32,15 +39,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  windows:
-    name: Windows x64
+  version:
+    name: Version
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      RUST_TARGET: x86_64-pc-windows-msvc
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      upstream: ${{ steps.version.outputs.upstream }}
+      mode: ${{ steps.existing.outputs.mode }}
     steps:
-      # Same as upstream: actions/checkout's cleanup trips over the orphaned gitlinks in .repos.
-      - name: Checkout
+      - name: Read version files
         shell: bash
         env:
           GIT_TERMINAL_PROMPT: "0"
@@ -48,9 +57,9 @@ jobs:
           set -euo pipefail
           git init -q .
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-          git sparse-checkout set --no-cone '/*' '!/.repos/'
-          git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
+          git fetch -q --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/company/UPSTREAM_VERSION' '/company/REVISION'
+          git checkout -q --detach FETCH_HEAD
 
       - name: Resolve version
         id: version
@@ -88,7 +97,7 @@ jobs:
           set -euo pipefail
           if [[ "$DRY_RUN" == "true" ]]; then
             echo "mode=dry-run" >> "$GITHUB_OUTPUT"
-            echo "试构建 ${TAG}：只构建，不发布。解压版程序在这次运行的 Artifacts 里。" >> "$GITHUB_STEP_SUMMARY"
+            echo "试构建 ${TAG}：只构建，不发布。程序包在这次运行的 Artifacts 里。" >> "$GITHUB_STEP_SUMMARY"
           elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             if [[ "$REPLACE" == "true" ]]; then
               echo "mode=replace" >> "$GITHUB_OUTPUT"
@@ -100,8 +109,31 @@ jobs:
             echo "mode=create" >> "$GITHUB_OUTPUT"
           fi
 
+  windows:
+    name: Windows x64
+    needs: version
+    if: needs.version.outputs.mode != 'skip'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUST_TARGET: x86_64-pc-windows-msvc
+    outputs:
+      typecheck: ${{ steps.typecheck.outcome }}
+    steps:
+      # Same as upstream: actions/checkout's cleanup trips over the orphaned gitlinks in .repos.
+      - name: Checkout
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
+
       - name: Setup dependencies
-        if: steps.existing.outputs.mode != 'skip'
         uses: ./.github/actions/setup-ci-deps
 
       # One package at a time, so a failure in one still shows the other's result.
@@ -111,7 +143,6 @@ jobs:
       # A failed typecheck still builds (for testing) but does not publish.
       - name: Typecheck server and desktop
         id: typecheck
-        if: steps.existing.outputs.mode != 'skip'
         continue-on-error: true
         shell: bash
         run: |
@@ -143,17 +174,14 @@ jobs:
           retention-days: 3
 
       - name: Test company usage counting
-        if: steps.existing.outputs.mode != 'skip'
         working-directory: apps/server
         run: vp test run src/company
 
       - name: Test company desktop switches
-        if: steps.existing.outputs.mode != 'skip'
         working-directory: apps/desktop
         run: vp test run src/company
 
       - name: Cache resource monitor
-        if: steps.existing.outputs.mode != 'skip'
         id: resource_monitor_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -161,25 +189,24 @@ jobs:
           key: resource-monitor-${{ env.RUST_TARGET }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
 
       - name: Setup Rust
-        if: steps.existing.outputs.mode != 'skip' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
           targets: ${{ env.RUST_TARGET }}
 
       - name: Install cargo-xwin
-        if: steps.existing.outputs.mode != 'skip' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-xwin@0.23.1
 
       - name: Build resource monitor
-        if: steps.existing.outputs.mode != 'skip' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
         run: cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$RUST_TARGET"
 
       # Upstream preview builds take the public Clerk and relay ids from .env.example too.
       - name: Load public relay config
-        if: steps.existing.outputs.mode != 'skip'
         shell: bash
         run: |
           set -euo pipefail
@@ -192,17 +219,14 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Align package versions
-        if: steps.existing.outputs.mode != 'skip'
-        run: node scripts/update-release-package-versions.ts "${{ steps.version.outputs.version }}"
+        run: node scripts/update-release-package-versions.ts "${{ needs.version.outputs.version }}"
 
       - name: Build JS bundle
-        if: steps.existing.outputs.mode != 'skip'
         env:
           T3CODE_TELEMETRY_CHANNEL: dev
         run: vp run build:desktop:bundle
 
       - name: Build Windows installer
-        if: steps.existing.outputs.mode != 'skip'
         shell: bash
         env:
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
@@ -215,7 +239,7 @@ jobs:
             --platform win \
             --target nsis \
             --arch x64 \
-            --build-version "${{ steps.version.outputs.version }}" \
+            --build-version "${{ needs.version.outputs.version }}" \
             --skip-build \
             --verbose
           shopt -s nullglob
@@ -228,27 +252,15 @@ jobs:
 
       # The unpacked app, for trying a build without installing it. Kept briefly.
       - name: Upload unpacked app
-        if: steps.existing.outputs.mode != 'skip'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: t3code-company-${{ steps.version.outputs.version }}-win-unpacked
+          name: t3code-company-${{ needs.version.outputs.version }}-win-unpacked
           path: ${{ runner.temp }}/win-unpacked
           if-no-files-found: warn
           retention-days: 3
 
-      - name: Report skipped publish
-        if: steps.existing.outputs.mode != 'skip' && steps.typecheck.outcome != 'success'
-        run: echo "## 类型检查没通过，这次只上传了测试用的程序包，没有发布" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Publish release
-        if: steps.existing.outputs.mode != 'skip' && steps.existing.outputs.mode != 'dry-run' && steps.typecheck.outcome == 'success'
+      - name: Collect release files
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MODE: ${{ steps.existing.outputs.mode }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-          UPSTREAM: ${{ steps.version.outputs.upstream }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -263,16 +275,202 @@ jobs:
             ls -la release
             exit 1
           fi
-          files=("${installers[@]}" release/*.blockmap release/latest.yml)
+          mkdir -p "$RUNNER_TEMP/release-windows"
+          cp "${installers[@]}" release/*.blockmap release/latest.yml "$RUNNER_TEMP/release-windows/"
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: ${{ runner.temp }}/release-windows
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Report skipped publish
+        if: steps.typecheck.outcome != 'success'
+        run: echo "## 类型检查没通过，这次只上传了测试用的程序包，没有发布" >> "$GITHUB_STEP_SUMMARY"
+
+  mac:
+    name: Mac ${{ matrix.arch }}
+    needs: version
+    if: needs.version.outputs.mode != 'skip'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+            rust_target: aarch64-apple-darwin
+          - arch: x64
+            runner: macos-26-intel
+            rust_target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Cache resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/${{ matrix.rust_target }}/release/t3-resource-monitor
+          key: resource-monitor-${{ matrix.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+
+      - name: Build resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
+
+      - name: Load public relay config
+        shell: bash
+        run: |
+          set -euo pipefail
+          env_example() { sed -n "s|^T3CODE_$1=||p" .env.example; }
+          {
+            echo "T3CODE_CLERK_PUBLISHABLE_KEY=$(env_example CLERK_PUBLISHABLE_KEY)"
+            echo "T3CODE_CLERK_JWT_TEMPLATE=$(env_example CLERK_JWT_TEMPLATE)"
+            echo "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=$(env_example CLERK_CLI_OAUTH_CLIENT_ID)"
+            echo "T3CODE_RELAY_URL=$(env_example RELAY_URL)"
+          } >> "$GITHUB_ENV"
+
+      - name: Align package versions
+        run: node scripts/update-release-package-versions.ts "${{ needs.version.outputs.version }}"
+
+      - name: Build JS bundle
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: vp run build:desktop:bundle
+
+      # No signing secrets, so the build script gives the app an ad hoc signature (unsigned).
+      - name: Build Mac installer
+        shell: bash
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          vp run dist:desktop:artifact \
+            --platform mac \
+            --target dmg \
+            --arch "${{ matrix.arch }}" \
+            --build-version "${{ needs.version.outputs.version }}" \
+            --skip-build \
+            --verbose
+          ls -la release
+
+      # The test code is read from the event, not passed through `env:`, so the log never shows it.
+      - name: Launch check
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEST_ACTIVATION_CODE="$(jq -r '.inputs.mac_test_code // ""' "$GITHUB_EVENT_PATH")"
+          if [[ -n "$TEST_ACTIVATION_CODE" ]]; then echo "::add-mask::$TEST_ACTIVATION_CODE"; fi
+          export TEST_ACTIVATION_CODE
+          shopt -s nullglob
+          dmgs=(release/*.dmg)
+          if [[ ${#dmgs[@]} -ne 1 ]]; then
+            echo "::error::应该正好有一个 dmg，实际有 ${#dmgs[@]} 个"
+            exit 1
+          fi
+          mount="$RUNNER_TEMP/launch-dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "${dmgs[0]}"
+          trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
+          app=$(ls -d "$mount"/*.app)
+          executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+          echo "app: $app ($(lipo -archs "$app/Contents/MacOS/$executable"))"
+          node company/scripts/mac-launch-check.mjs "$app/Contents/MacOS/$executable" "$RUNNER_TEMP/launch-check"
+
+      - name: Upload launch check screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-${{ matrix.arch }}-launch-check
+          path: ${{ runner.temp }}/launch-check
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-mac-${{ matrix.arch }}
+          path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish
+    needs: [version, windows, mac]
+    # Windows colleagues update automatically, so a failed Mac build does not hold their release back.
+    if: >-
+      always() &&
+      (needs.version.outputs.mode == 'create' || needs.version.outputs.mode == 'replace') &&
+      needs.windows.result == 'success' && needs.windows.outputs.typecheck == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.version.outputs.mode }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          UPSTREAM: ${{ needs.version.outputs.upstream }}
+          MAC_RESULT: ${{ needs.mac.result }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          windows=(release/*.exe release/*.blockmap release/latest.yml)
+          mac=()
+          if [[ "$MAC_RESULT" == "success" ]]; then
+            mac=(release/*.dmg)
+          fi
+          ls -la release
           if [[ "$MODE" == "replace" ]]; then
-            gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "${windows[@]}" "${mac[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
             notes="基于上游 T3 Code v${UPSTREAM} 的公司内部版本，默认中文界面。
 
+          **Windows**
           - 新同事：下载下面的 .exe 安装，第一次打开时输入管理员给的激活码。
           - 已经装过的电脑会自动更新，不用重新下载。
           - 安装包没有代码签名，Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。"
-            gh release create "$TAG" "${files[@]}" \
+            if [[ ${#mac[@]} -gt 0 ]]; then
+              notes+="
+
+          **Mac**
+          - Apple 芯片（M1 及以后）下载 arm64.dmg，Intel 芯片下载 x64.dmg（苹果菜单 → 关于本机 可以看到芯片）。
+          - 打开 dmg，把 T3 Code 拖进「应用程序」，再从「应用程序」里打开。
+          - 安装包没有签名，第一次打开会提示无法验证：点「完成」，到「系统设置 → 隐私与安全性」，在下面点「仍要打开」，然后输入管理员给的激活码。
+          - Mac 版不能自动更新。有新版本时程序会提醒，下载新的 dmg 替换旧版即可，不用重新激活。"
+            fi
+            gh release create "$TAG" "${windows[@]}" "${mac[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "T3 Code 公司版 $VERSION" \
@@ -282,5 +480,9 @@ jobs:
           {
             echo "## 已发布 $TAG"
             echo
-            for file in "${files[@]}"; do echo "- $(basename "$file")"; done
+            for file in "${windows[@]}" "${mac[@]}"; do echo "- $(basename "$file")"; done
+            if [[ ${#mac[@]} -eq 0 ]]; then
+              echo
+              echo "**Mac 包这次没有构建成功，没有发布。** 看 Mac 任务的日志。"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
