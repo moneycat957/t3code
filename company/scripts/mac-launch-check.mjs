@@ -112,15 +112,28 @@ try {
       180_000,
     );
     const main = await connect(mainPage);
-    await sleep(8000);
-    const info = JSON.parse(
-      await main.evaluate(
-        "JSON.stringify({ lang: document.documentElement.lang, text: document.body.innerText.slice(0, 300) })",
-      ),
-    );
+    // The window first shows only the logo. The Intel runner has no GPU and renders in software,
+    // so the interface can take far longer to appear there than on a real Mac.
+    const readInfo = async () =>
+      JSON.parse(
+        await main.evaluate(
+          "JSON.stringify({ lang: document.documentElement.lang, text: document.body.innerText.slice(0, 300) })",
+        ),
+      );
+    const loadStart = Date.now();
+    let info = { lang: "", text: "" };
+    while (Date.now() - loadStart < 180_000) {
+      info = await readInfo().catch(() => info);
+      if (info.text.trim() !== "") break;
+      await sleep(2000);
+    }
+    console.log(`main window showed text after ${Math.round((Date.now() - loadStart) / 1000)} s`);
+    await sleep(3000);
+    info = await readInfo().catch(() => info);
     console.log(`main window: ${JSON.stringify(info)}`);
     await main.screenshot("2-main.png");
     main.close();
+    if (info.text.trim() === "") throw new Error("main window still shows no text after 180 s");
     if (info.lang !== "zh") throw new Error(`main window language is "${info.lang}", not zh`);
   } else {
     activation.close();
