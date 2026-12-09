@@ -41,6 +41,7 @@
 
 - 同步上游后自动发版，REVISION 归零。
 - 改了公司版代码要发新版：把 `company/REVISION` 加 1，推送到 `company` 分支。
+  每次推送都会检查：这个版本号还没发布就构建发布，发布过就跳过（只改代码不改 REVISION 不会发版）。
 - 手动：Actions → Company release → Run workflow。
 - 试构建：Run workflow 时勾选「只构建、不发布」，可以选任意分支。解压版程序在这次运行的 Artifacts 里（保留 3 天），
   先在自己电脑上试，没问题再推送到 `company` 正式发布。已安装的电脑只会更新到正式发布的版本。

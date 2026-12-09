@@ -6,13 +6,13 @@ name: Company release
 # 版本号：上游 X.Y.Z + company/REVISION → X.Y.(Z*100+REVISION)，例如 0.1.13 + 0 → 0.1.1300。
 # 改了公司版代码要发新版：把 company/REVISION 加 1 再推送。同步上游时 REVISION 归零。
 # 构建方式照搬上游 release-desktop.yml 的 Windows 任务：在 Linux 上交叉编译，不签名。
+#
+# 每次推送 company 分支都会运行，这个版本号已经发布过就直接跳过。不按改动的文件筛选：
+# 合并一次上游要改几千个文件，GitHub 只看前 300 个，会漏掉 company/ 下的版本号。
 
 on:
   push:
     branches: [company]
-    paths:
-      - company/UPSTREAM_VERSION
-      - company/REVISION
   workflow_dispatch:
     inputs:
       replace_assets:
