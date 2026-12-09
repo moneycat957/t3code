@@ -397,6 +397,20 @@ jobs:
           app=$(ls -d "$mount"/*.app)
           executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
           echo "app: $app ($(lipo -archs "$app/Contents/MacOS/$executable"))"
+          # The Mac new-version reminder (CompanyMacUpdates.ts) reads which repository to check from here.
+          update_config="$app/Contents/Resources/app-update.yml"
+          if [[ ! -f "$update_config" ]]; then
+            echo "::error::程序包里没有 app-update.yml，Mac 版查不到新版本"
+            exit 1
+          fi
+          cat "$update_config"
+          provider=$(sed -nE 's/^provider: *//p' "$update_config" | tr -d "\"' ")
+          owner=$(sed -nE 's/^owner: *//p' "$update_config" | tr -d "\"' ")
+          repo=$(sed -nE 's/^repo: *//p' "$update_config" | tr -d "\"' ")
+          if [[ "$provider/$owner/$repo" != "github/$GITHUB_REPOSITORY" ]]; then
+            echo "::error::app-update.yml 指向 $provider/$owner/$repo，应该是 github/$GITHUB_REPOSITORY"
+            exit 1
+          fi
           node company/scripts/mac-launch-check.mjs "$app/Contents/MacOS/$executable" "$RUNNER_TEMP/launch-check"
 
       - name: Upload launch check screenshots
