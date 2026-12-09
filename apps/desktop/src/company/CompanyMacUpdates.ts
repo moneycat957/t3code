@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off -- The new-version check is plain Electron code outside the Effect runtime.
 /**
  * Company fork, Mac only. The Mac build is not code-signed, and macOS applies an update only when it
  * carries the same developer signature as the running app, so the built-in updater could download a
@@ -87,7 +88,8 @@ async function checkOnce(appVersion: string, prompted: Set<string>): Promise<voi
     await NodeFS.readFile(NodePath.join(process.resourcesPath, "app-update.yml"), "utf8"),
   );
   if (repository === undefined) return;
-  const response = await fetch(
+  // Electron's network stack, like CompanyActivation.ts: it follows the system proxy settings.
+  const response = await Electron.net.fetch(
     `https://api.github.com/repos/${repository.owner}/${repository.repo}/releases/latest`,
     {
       headers: {
