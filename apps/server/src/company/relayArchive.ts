@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/extends-native-error -- Plain promise code over Node streams; CompanyRelay.ts turns its errors into RelayFailure.
 /**
  * Company fork: the file a conversation relay travels in before it is encrypted. A gzip stream
  * of entries, each a 4-byte header length, a JSON header and the entry's bytes.
@@ -5,8 +6,8 @@
  * @module relayArchive
  */
 import * as NodeFS from "node:fs";
-import { Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import * as NodeStream from "node:stream";
+import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeZlib from "node:zlib";
 
 const MAX_HEADER_BYTES = 64 * 1024;
@@ -53,14 +54,14 @@ export async function writeArchive(input: {
     }
     yield* encodeEntry({ end: true });
   };
-  const limit = new Transform({
+  const limit = new NodeStream.Transform({
     transform(chunk: Buffer, _encoding, callback) {
       written += chunk.byteLength;
       if (written > input.maxBytes) callback(new ArchiveTooLargeError("打包后超过大小上限"));
       else callback(null, chunk);
     },
   });
-  await pipeline(
+  await NodeStreamPromises.pipeline(
     source,
     NodeZlib.createGzip(),
     limit,

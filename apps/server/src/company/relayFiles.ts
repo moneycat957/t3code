@@ -1,10 +1,11 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/extends-native-error -- Plain promise code over many files; CompanyRelay.ts turns its errors into RelayFailure.
 /**
  * Company fork: which project files a conversation relay carries, and how they and their Git
  * history land on the receiving machine.
  *
  * @module relayFiles
  */
-import { execFile } from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -75,13 +76,9 @@ const isInside = (child: string, parent: string) => {
   return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
 };
 
-function runGit(
-  cwd: string,
-  args: ReadonlyArray<string>,
-  signal?: AbortSignal,
-): Promise<string> {
+function runGit(cwd: string, args: ReadonlyArray<string>, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
+    NodeChildProcess.execFile(
       "git",
       // The folder's own configuration must not start programs while it is packed or restored.
       ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args],
@@ -213,7 +210,6 @@ export function isSafeRelativePath(path: string, platform: NodeJS.Platform): boo
     if (/^(\.git|git~1)[. ]*$/i.test(segment)) return false;
     if (platform !== "win32") return true;
     return (
-      // eslint-disable-next-line no-control-regex -- Windows refuses control characters in names
       !/[<>:"|?*\\\u0000-\u001f]/.test(segment) &&
       !/[. ]$/.test(segment) &&
       !WINDOWS_RESERVED.test(segment)
@@ -326,7 +322,10 @@ export async function restoreGit(input: {
     if (git.remoteUrl !== null && !git.remoteUrl.startsWith("-")) {
       await runGit(folder, ["remote", "add", "origin", git.remoteUrl], signal);
     }
-    await NodeFSP.appendFile(NodePath.join(folder, ".git", "info", "exclude"), `\n${input.exclude}\n`);
+    await NodeFSP.appendFile(
+      NodePath.join(folder, ".git", "info", "exclude"),
+      `\n${input.exclude}\n`,
+    );
   } catch (error) {
     // Half a repository is worse than none; the files themselves are complete.
     await NodeFSP.rm(NodePath.join(folder, ".git"), { recursive: true, force: true });

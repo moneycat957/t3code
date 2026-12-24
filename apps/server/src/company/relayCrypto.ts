@@ -1,12 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no X25519 key agreement on raw keys.
 /**
- * Company fork: encryption for conversation relays. The company server is plain HTTP, so a
- * package is sealed on the sender's machine and only the receiving machines can open it.
- *
- * One random AES-256-GCM key per package seals its header and chunks. That key is wrapped once
- * per receiving machine with X25519 + HKDF. The server signs what it answers with Ed25519, so
- * nobody on the way can swap a receiver's public key or plant a package.
- *
- * @module relayCrypto
+ * Company fork: seals relays for the receiving machines, because the company server is plain HTTP.
+ * The server signs its answers, so nobody on the way can swap a receiver's public key.
  */
 import * as NodeCrypto from "node:crypto";
 
@@ -135,12 +130,7 @@ export function unwrapContentKey(wrapped: string, pair: RelayKeyPair, packageId:
     }),
     publicKey: publicKeyFromRaw(X25519_SPKI_PREFIX, ephemeralRaw),
   });
-  const key = wrappingKey(
-    secret,
-    ephemeralRaw,
-    Buffer.from(pair.publicKey, "base64"),
-    packageId,
-  );
+  const key = wrappingKey(secret, ephemeralRaw, Buffer.from(pair.publicKey, "base64"), packageId);
   return open(key, `${packageId}\nkey`, bytes.subarray(RAW_KEY_BYTES));
 }
 

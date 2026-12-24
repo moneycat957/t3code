@@ -1,6 +1,6 @@
 # T3 Code 公司版
 
-`company` 分支 = 上游 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 的正式版 + 公司用量统计。
+`company` 分支 = 上游 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 的正式版 + 公司用量统计 + 对话接力。
 其余功能和上游完全一样。发 Windows 和 Mac 两个版本。
 
 ## 加了什么
@@ -13,6 +13,7 @@
   启动 40 秒后、之后每 30 分钟发到服务器。只发日期、提供方、模型名和数量，
   不发对话内容、代码和文件路径。发不出去就留在本地，下次补发。Windows 上关程序时
   后台进程是被直接结束的，最后半小时内的用量要等下次启动后 40 秒才发出。
+- **对话接力**：同事把选中的对话连同项目文件加密发到服务器，管理员在自己电脑上恢复后接着做。见下面「对话接力」。
 - **默认中文界面**：界面语言设置的默认值从英文改成简体中文，同事可以在设置里改回别的语言。
 - **不向 T3 Code 官方发数据**（`apps/desktop/src/company/CompanyPrivacy.ts`）：上游默认把匿名使用事件
   发到 `ingest.t3.codes`、把连接诊断发到 Axiom。公司版在桌面程序一加载就设
@@ -21,14 +22,38 @@
 - **Mac 版提示下载新版**（`apps/desktop/src/company/CompanyMacUpdates.ts`）：Mac 包没有签名，macOS
   不让它自己装更新，所以 Mac 上关掉自带的自动更新，改成启动 30 秒后、之后每 6 小时查一次本仓库
   最新的 Release，有新版本就弹窗，点「下载新版」用浏览器下载这台 Mac 对应芯片的 dmg。见下面「Mac 版」。
-- 上游文件只改了六处，每处几行，所以同步上游很少冲突：
-  - `apps/server/src/server.ts`：换成带上报的统计层
+- 上游文件只改了下面这些，每处几行，所以同步上游很少冲突：
+  - `apps/server/src/server.ts`：换成带上报的统计层，加上对话接力的接口
   - `apps/desktop/src/app/DesktopApp.ts`：加载时关掉官方统计（Mac 上还关掉自带的自动更新）、
     启动前检查激活、启动后在 Mac 上查新版本
   - `packages/contracts/src/settings.ts`：界面语言默认 `zh`
   - `apps/desktop/src/window/DesktopApplicationMenu.ts`：还没保存过设置时，桌面菜单也用默认语言
   - `apps/web/src/state/managedPolicy.ts`、`apps/web/src/components/onboarding/WelcomePage.tsx`：
     不再显示「会收集匿名使用数据」
+  - 对话接力的入口（都在 `apps/web/src/` 下）：`components/threadActionMenu.logic.ts`、
+    `hooks/useThreadActionMenu.ts`、`components/Sidebar.tsx`、`components/sidebar/SidebarChrome.tsx`、
+    `components/CommandPaletteThreadActions.tsx`、`contextMenuFallback.ts`、`routes/__root.tsx`
+
+## 对话接力
+
+同事做到一半的活，可以整个交给管理员接着做。
+
+- **发送**：右键对话（可以先多选）→「发送接力…」→ 看清要发的内容和大小 → 确认。不确认什么都不会上传，
+  管理员也不能远程去拿。
+- **发的内容**：对话全文、图片附件、AI 执行过的操作，以及项目文件（含 Git 分支和还没提交的改动）。
+- **不发的内容**：`node_modules` 这类能重新生成的文件夹、Git 忽略的文件、超过 64 MB 的单个文件、
+  `.env` 和证书私钥这类带密码的文件。上限是 2 万个文件、原始 500 MB、压缩后 100 MB。
+- **恢复**：只有后台「电脑」里设为「接收接力」的电脑能看到收件箱（侧边栏下方）。恢复后项目文件放进
+  `~/t3-relay/` 下的新文件夹，不覆盖现有文件；对话出现在一个新项目「项目名（发送人）」里，最后一条消息写明
+  收到了什么。恢复不会自动开始运行，用的是接收人自己的 AI 账号，也可以换别的 AI。
+- **加密**：服务器是明文 HTTP，所以内容在发送的电脑上加密（AES-256-GCM），密钥只给接收电脑（X25519），
+  服务器只存密文。接收电脑的私钥在它自己的 `~/.t3/company/` 里；**这份私钥丢了，还没恢复的包就解不开**，
+  要让同事重新发。
+- **保存**：每个包最大 110 MB，全部最多 3 GB，30 天后自动删除，也可以在后台或收件箱里提前删。
+- 换接收电脑：后台「电脑」里先「取消接收接力」，再把新电脑「设为接收接力」。
+- 代码：`apps/server/src/company/relay*.ts` 和 `CompanyRelay.ts`、`apps/web/src/company/`、
+  服务端 `company/usage-server/t3usage.py`。服务端签名私钥是 `.env` 里的 `T3USAGE_RELAY_SIGNING_KEY`，
+  对应的公钥写在 `relayCrypto.ts` 里；换私钥就要同时换公钥并重新发版。
 
 ## 后台
 
@@ -52,8 +77,9 @@
   「Mac 测试激活码」可以填一个临时激活码（后台新建一个测试人员，最多 2 台），两台 Mac 运行机会用它走一遍
   激活并截图主界面（Artifacts 里的 `mac-*-launch-check`），测完在后台删掉这个人。
 - 发版内容在本仓库 Releases：Windows x64 安装包 + `latest.yml`，Mac 的 `arm64.dmg`、`x64.dmg`。
-  已安装的 Windows 客户端按 `latest.yml` 自动更新；Mac 客户端弹窗提示下载。
-- Mac 包构建或启动检查失败时只发 Windows（不耽误 Windows 同事自动更新），运行汇总里会写明。
+  已安装的 Windows 客户端按 `latest.yml` 更新：0.1.1700 起后台自动下载好，重启程序时装上；更早的版本要在程序里
+  点一次更新。Mac 客户端弹窗提示下载。
+- Mac 包构建或启动检查失败时只发 Windows（不耽误 Windows 同事更新），运行汇总里会写明。
 - Windows 安装包没有代码签名，可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
 
 ## Mac 版
@@ -97,7 +123,7 @@ git remote add upstream https://github.com/pingdotgg/t3code.git   # 只需一次
 git fetch upstream tag vX.Y.Z --no-tags
 git switch company
 git merge vX.Y.Z
-# 解决冲突：公司版只在上面「加了什么」列的六个上游文件里各改了几行
+# 解决冲突：公司版只在上面「加了什么」列的上游文件里各改了几行
 printf 'X.Y.Z\n' > company/UPSTREAM_VERSION
 printf '0\n' > company/REVISION
 git add -A && git commit

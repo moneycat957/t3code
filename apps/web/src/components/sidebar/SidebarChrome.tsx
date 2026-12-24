@@ -11,6 +11,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { relayInboxLabel } from "../../company/relayLabels";
 import { openRelayInbox, useRelayStore } from "../../company/relayStore";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -252,7 +253,7 @@ function CompanyRelaySidebarItem() {
           ) : null}
         </>
       }
-      label={waiting > 0 ? `对话接力（${waiting} 个等着恢复）` : "对话接力"}
+      label={relayInboxLabel(waiting)}
       onClick={openRelayInbox}
     />
   );

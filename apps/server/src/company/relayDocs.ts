@@ -5,8 +5,14 @@
  *
  * @module relayDocs
  */
-import type { ChatAttachment, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  type ChatAttachment,
+  OrchestrationMessageContext,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import type { ProjectScan, RelayGit, SkippedFile } from "./relayFiles.ts";
 
@@ -32,12 +38,16 @@ export interface RelayAttachment {
   readonly name: string;
   readonly mimeType: string;
   readonly sizeBytes: number;
+  /** Its id on the sender's machine, which the message's records name. */
+  readonly sourceId: string;
 }
 export interface RelayMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly createdAt: string;
   readonly attachments: ReadonlyArray<RelayAttachment>;
+  /** What the `t3-context:` links in the text stand for: attachments, file mentions, skills. */
+  readonly records?: ReadonlyArray<unknown>;
 }
 export interface RelayThread {
   readonly environmentId: string;
@@ -200,10 +210,7 @@ export function describeOperation(item: OrchestrationV2TurnItem): string | undef
 
 /** A name that works as a file name on Windows and Mac. */
 export function safeFileName(name: string, fallback: string, maxLength = 80): string {
-  const cleaned = name
-    // eslint-disable-next-line no-control-regex -- control characters are not allowed in names
-    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "_")
-    .replace(/^[. _]+|[. _]+$/g, "");
+  const cleaned = name.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "_").replace(/^[. _]+|[. _]+$/g, "");
   if (cleaned === "" || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(cleaned)) return fallback;
   const extension = /\.[A-Za-z0-9]{1,10}$/.exec(cleaned)?.[0] ?? "";
   const stem = cleaned.slice(0, cleaned.length - extension.length);
@@ -275,24 +282,26 @@ export function collectConversation(input: {
         name: attachment.name,
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
+        sourceId: attachment.id,
       });
       lines.push(`- ${ATTACHMENTS_FOLDER}/${file}`);
     }
     const role = item.type === "user_message" ? ("user" as const) : ("assistant" as const);
     if (item.text.trim() === "" && lines.length === 0) continue;
     const at = item.startedAt ?? item.updatedAt;
+    const records = item.type === "user_message" ? (item.context?.records ?? []) : [];
     messages.push({
       role,
       text: item.text.slice(0, MAX_MESSAGE_CHARS),
       createdAt: DateTime.formatIso(at),
       attachments: sent,
+      ...(records.length > 0 ? { records } : {}),
     });
     say(`## ${role === "user" ? "用户" : "AI"} · ${formatTime(at)}`);
     if (item.text.trim() !== "") say(item.text);
     if (lines.length > 0) say(`附件：\n${lines.join("\n")}`);
-    if (item.type === "user_message" && item.context !== undefined) {
-      const records = item.context.records;
-      if (records.length > 0) say(`引用的内容：\n\n${block(asText(records), MAX_OUTPUT_CHARS * 4)}`);
+    if (records.length > 0) {
+      say(`引用的内容：\n\n${block(asText(records), MAX_OUTPUT_CHARS * 4)}`);
     }
   }
 
@@ -310,7 +319,8 @@ export function collectConversation(input: {
   if (operationsDropped > 0) {
     operations.splice(1, 0, `（最早的 ${operationsDropped} 条操作太久远，已省略）`);
   }
-  if (conversationChars > MAX_CONVERSATION_CHARS) notes.push("对话全文太长，后面的部分没有写进文件");
+  if (conversationChars > MAX_CONVERSATION_CHARS)
+    notes.push("对话全文太长，后面的部分没有写进文件");
   if (operationCount === 0) operations.push("这个对话没有执行过命令，也没有改过文件。");
   return {
     messages: messages.slice(from),
@@ -320,6 +330,20 @@ export function collectConversation(input: {
     operationCount,
     notes,
   };
+}
+
+const decodeContext = Schema.decodeUnknownOption(OrchestrationMessageContext);
+
+/** A message's records, naming the attachments by the ids they got on this machine. */
+export function restoreContext(
+  records: ReadonlyArray<unknown>,
+  attachmentIds: ReadonlyMap<string, string>,
+): OrchestrationMessageContext | undefined {
+  let json = JSON.stringify(records);
+  for (const [sourceId, id] of attachmentIds) {
+    json = json.replaceAll(JSON.stringify(sourceId), () => JSON.stringify(id));
+  }
+  return Option.getOrUndefined(decodeContext({ version: 1, records: JSON.parse(json) }));
 }
 
 const formatBytes = (bytes: number) =>
@@ -351,7 +375,9 @@ export function arrivalMessage(input: {
   if (folder.skipped.length > 20) skipped.push(`  - 还有 ${folder.skipped.length - 20} 个`);
   const lines = [
     `**对话接力**：这个对话来自${input.sender}（${input.senderDevice || "未命名设备"}），${formatTime(input.sentAt)} 发出。直接发消息就能接着做。`,
-    ...(input.note.trim() === "" ? [] : [`${input.sender}的留言：\n\n> ${input.note.trim().replaceAll("\n", "\n> ")}`]),
+    ...(input.note.trim() === ""
+      ? []
+      : [`${input.sender}的留言：\n\n> ${input.note.trim().replaceAll("\n", "\n> ")}`]),
     [
       `- 现在的文件夹：\`${input.folderPath}\``,
       `- 原来的文件夹：\`${folder.sourcePath}\`（上面对话里的旧路径都换成现在的文件夹）`,

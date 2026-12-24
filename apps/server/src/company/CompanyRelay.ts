@@ -1,11 +1,6 @@
 /**
- * Company fork: conversation relay ("对话接力"). A colleague sends chosen threads, with their
- * attachments, the record of what the agent did and the project files, to the machines the admin
- * marked as receivers. There they open as ordinary threads in a new project folder.
- *
- * Local HTTP routes instead of WebSocket methods keep upstream's contracts untouched.
- *
- * @module CompanyRelay
+ * Company fork: conversation relay ("对话接力"), which sends threads and their project files to the
+ * machines the admin chose. HTTP routes instead of WebSocket methods keep upstream's contracts as is.
  */
 import {
   AuthOrchestrationOperateScope,
@@ -110,6 +105,14 @@ const PackageInput = Schema.Struct({
 });
 const JobInput = Schema.Struct({ jobId: Schema.String });
 
+const decodeModelSelection = Schema.decodeUnknownOption(ModelSelection);
+
+const KeyFile = Schema.fromJsonString(
+  Schema.Struct({ publicKey: Schema.String, privateKey: Schema.String }),
+);
+const decodeKeyFile = Schema.decodeEffect(KeyFile);
+const encodeKeyFile = Schema.encodeEffect(KeyFile);
+
 const isUsable = (provider: ServerProvider) =>
   provider.enabled &&
   provider.installed &&
@@ -122,7 +125,7 @@ export function chooseModel(input: {
   readonly fallback: ModelSelection | null;
   readonly providers: ReadonlyArray<ServerProvider>;
 }): ModelSelection | undefined {
-  const sent = Option.getOrUndefined(Schema.decodeUnknownOption(ModelSelection)(input.sent));
+  const sent = Option.getOrUndefined(decodeModelSelection(input.sent));
   const offers = (selection: ModelSelection | undefined | null) =>
     selection !== undefined &&
     selection !== null &&
@@ -190,23 +193,20 @@ export const layer = HttpRouter.use((router) =>
     const keyPair = Effect.gen(function* () {
       const stored = yield* fs.readFileString(keyPath).pipe(Effect.orElseSucceed(() => undefined));
       if (stored !== undefined) {
-        const parsed = yield* Effect.try({
-          try: () => JSON.parse(stored) as Partial<RelayCrypto.RelayKeyPair>,
-          catch: failWith("本机的接力密钥文件坏了"),
-        });
-        if (typeof parsed.publicKey === "string" && typeof parsed.privateKey === "string") {
-          return { publicKey: parsed.publicKey, privateKey: parsed.privateKey };
-        }
-        return yield* new RelayFailure({ message: "本机的接力密钥文件坏了" });
+        return yield* decodeKeyFile(stored).pipe(
+          Effect.mapError(failWith("本机的接力密钥文件坏了")),
+        );
       }
       const pair = RelayCrypto.createRelayKeyPair();
       yield* fs.makeDirectory(companyDir, { recursive: true });
-      yield* fs.writeFileString(keyPath, JSON.stringify(pair), { flag: "wx", mode: 0o600 });
+      const encoded = yield* encodeKeyFile(pair).pipe(Effect.orDie);
+      yield* fs.writeFileString(keyPath, encoded, { flag: "wx", mode: 0o600 });
       return pair;
     }).pipe(
-      Effect.catchTag("PlatformError", (cause) =>
-        Effect.fail(new RelayFailure({ message: "本机的接力密钥保存不了", cause })),
-      ),
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          Effect.fail(new RelayFailure({ message: "本机的接力密钥保存不了", cause })),
+      }),
       keyLock.withPermit,
     );
 
@@ -234,8 +234,6 @@ export const layer = HttpRouter.use((router) =>
         message: "现在没有能接收的电脑。请联系管理员在后台打开「接收接力」。",
       });
     });
-
-    // ------------------------------------------------------------ jobs
 
     const jobs = new Map<string, Job>();
     const startJob = Effect.fn("CompanyRelay.startJob")(function* (
@@ -280,14 +278,14 @@ export const layer = HttpRouter.use((router) =>
 
     const withTempDir = <A>(use: (dir: string) => Effect.Effect<A, RelayFailure>) => {
       const dir = path.join(tempRoot, RelayCrypto.newRelayId());
-      return fs.makeDirectory(dir, { recursive: true }).pipe(
-        Effect.mapError(failWith("本机磁盘写不了临时文件")),
-        Effect.andThen(use(dir)),
-        Effect.ensuring(fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
-      );
+      return fs
+        .makeDirectory(dir, { recursive: true })
+        .pipe(
+          Effect.mapError(failWith("本机磁盘写不了临时文件")),
+          Effect.andThen(use(dir)),
+          Effect.ensuring(fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
+        );
     };
-
-    // ------------------------------------------------------------ sending
 
     const attachmentProblem = (attachment: ChatAttachment) => {
       const file = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
@@ -300,9 +298,7 @@ export const layer = HttpRouter.use((router) =>
       const { thread } = yield* threads
         .getThreadRecords(threadId, [])
         .pipe(Effect.mapError(failWith("读不到这个对话，它可能已被删除")));
-      const shell = yield* threads
-        .getThreadShell(threadId)
-        .pipe(Effect.orElseSucceed(() => null));
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
       const transcript = yield* threads.getThreadTranscript(threadId).pipe(
         Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
         Effect.mapError((cause) =>
@@ -330,12 +326,16 @@ export const layer = HttpRouter.use((router) =>
       const read = yield* Effect.forEach([...new Set(threadIds)], readThread);
       const roots = new Map<string, { title: string; threads: Array<ReadThread> }>();
       for (const entry of read) {
-        const project = yield* projects.getById(entry.thread.projectId).pipe(
-          Effect.map(Option.getOrUndefined),
-          Effect.mapError(failWith("读不到这个对话所在的项目")),
-        );
+        const project = yield* projects
+          .getById(entry.thread.projectId)
+          .pipe(
+            Effect.map(Option.getOrUndefined),
+            Effect.mapError(failWith("读不到这个对话所在的项目")),
+          );
         if (project === undefined) {
-          return yield* new RelayFailure({ message: `「${entry.thread.title}」所在的项目已被删除` });
+          return yield* new RelayFailure({
+            message: `「${entry.thread.title}」所在的项目已被删除`,
+          });
         }
         const root = path.resolve(entry.thread.worktreePath ?? project.workspaceRoot);
         const scratch = yield* managedFolders.isScratchProject(entry.thread.projectId);
@@ -352,24 +352,23 @@ export const layer = HttpRouter.use((router) =>
     const privateDirs = [config.baseDir, config.stateDir, path.join(config.baseDir, "scratch")];
     const scan = (folder: string) =>
       Effect.tryPromise({
-        try: (signal) =>
-          RelayFiles.scanProjectFolder({ folder, homeDir, privateDirs, signal }).then(
-            (result) => ({ ...result, missing: null as string | null }),
-          ),
-        catch: (cause) => cause,
-      }).pipe(
-        Effect.catch((cause) =>
-          cause instanceof RelayFiles.ProjectFolderError
-            ? Effect.succeed({
-                files: [],
-                totalBytes: 0,
-                skipped: [],
-                git: false,
-                missing: cause.message as string | null,
-              })
-            : Effect.fail(new RelayFailure({ message: "读不了项目文件夹", cause })),
-        ),
-      );
+        try: async (signal) => {
+          try {
+            const scanned = await RelayFiles.scanProjectFolder({
+              folder,
+              homeDir,
+              privateDirs,
+              signal,
+            });
+            return { ...scanned, missing: null as string | null };
+          } catch (cause) {
+            // The conversation still goes when its folder cannot.
+            if (!(cause instanceof RelayFiles.ProjectFolderError)) throw cause;
+            return { files: [], totalBytes: 0, skipped: [], git: false, missing: cause.message };
+          }
+        },
+        catch: failWith("读不了项目文件夹"),
+      });
 
     const preview = Effect.fn("CompanyRelay.preview")(function* (
       threadIds: ReadonlyArray<ThreadId>,
@@ -379,7 +378,8 @@ export const layer = HttpRouter.use((router) =>
           readThreads(threadIds).pipe(
             Effect.flatMap(
               Effect.forEach(
-                (folder) => scan(folder.root).pipe(Effect.map((scanned) => ({ ...folder, scanned }))),
+                (folder) =>
+                  scan(folder.root).pipe(Effect.map((scanned) => ({ ...folder, scanned }))),
                 { concurrency: 2 },
               ),
             ),
@@ -496,8 +496,6 @@ export const layer = HttpRouter.use((router) =>
         }),
       );
 
-    // ------------------------------------------------------------ receiving
-
     const receiving = receiverState.pipe(
       Effect.flatMap(({ server, pair }) =>
         pair === undefined
@@ -561,7 +559,9 @@ export const layer = HttpRouter.use((router) =>
         providers: yield* providers.getProviders,
       });
       if (modelSelection === undefined) {
-        return yield* new RelayFailure({ message: "这台电脑还没有可用的 AI，请先在设置里登录一个" });
+        return yield* new RelayFailure({
+          message: "这台电脑还没有可用的 AI，请先在设置里登录一个",
+        });
       }
       const attachmentCount = thread.messages.reduce(
         (sum, message) => sum + message.attachments.length,
@@ -602,8 +602,9 @@ export const layer = HttpRouter.use((router) =>
         })
         .pipe(Effect.mapError(failWith(`「${thread.title}」写入失败`)));
 
-      // The import carries text only. Writing a message again under the same ids adds its files.
-      const withFiles: Array<OrchestrationV2DomainEvent> = [];
+      // The import carries text only. Writing a message again under the same ids adds its files
+      // and what its links stand for.
+      const completed: Array<OrchestrationV2DomainEvent> = [];
       for (const [index, message] of thread.messages.entries()) {
         const restored = yield* Effect.forEach(message.attachments, (attachment) =>
           Effect.gen(function* () {
@@ -621,34 +622,57 @@ export const layer = HttpRouter.use((router) =>
             if (target === null) return undefined;
             yield* fs.makeDirectory(path.dirname(target), { recursive: true });
             yield* fs.copyFile(
-              path.join(input.folderPath, input.docs, RelayDocs.ATTACHMENTS_FOLDER, attachment.file),
+              path.join(
+                input.folderPath,
+                input.docs,
+                RelayDocs.ATTACHMENTS_FOLDER,
+                path.basename(attachment.file),
+              ),
               target,
             );
-            return stored;
+            return { sourceId: attachment.sourceId, stored };
           }),
         ).pipe(Effect.mapError(failWith(`「${thread.title}」的附件写入失败`)));
-        const attachments = restored.filter((attachment) => attachment !== undefined);
-        if (attachments.length === 0) continue;
+        const placed = restored.filter((entry) => entry !== undefined);
+        const attachments = placed.map(({ stored }) => stored);
+        const context =
+          message.records === undefined
+            ? undefined
+            : RelayDocs.restoreContext(
+                message.records,
+                new Map(placed.map(({ sourceId, stored }) => [sourceId, stored.id])),
+              );
+        if (attachments.length === 0 && context === undefined) continue;
+        const withContext = context === undefined ? {} : { context };
         for (const event of ImportedHistory.importedMessageEvents({
           prefix: IMPORT_PREFIX,
           threadId,
           index,
           message: messages[index]!,
         })) {
-          const id = EventId.make(`${event.id}:attachments`);
+          const id = EventId.make(`${event.id}:relay`);
           if (event.type === "message.updated") {
-            withFiles.push({ ...event, id, payload: { ...event.payload, attachments } });
-          } else if (
-            event.type === "turn-item.updated" &&
-            (event.payload.type === "user_message" || event.payload.type === "assistant_message")
-          ) {
-            withFiles.push({ ...event, id, payload: { ...event.payload, attachments } });
+            completed.push({
+              ...event,
+              id,
+              payload: { ...event.payload, attachments, ...withContext },
+            });
+          } else if (event.type === "turn-item.updated") {
+            if (event.payload.type === "user_message") {
+              completed.push({
+                ...event,
+                id,
+                payload: { ...event.payload, attachments, ...withContext },
+              });
+            } else if (event.payload.type === "assistant_message") {
+              completed.push({ ...event, id, payload: { ...event.payload, attachments } });
+            }
           }
         }
       }
-      if (withFiles.length > 0) {
+      if (completed.length > 0) {
         yield* events
-          .write({ events: withFiles })
+          .write({ events: completed })
           .pipe(Effect.mapError(failWith(`「${thread.title}」的附件写入失败`)));
       }
       return { threadId, title: thread.title };
@@ -691,9 +715,14 @@ export const layer = HttpRouter.use((router) =>
               ),
             );
             const placed = yield* Effect.gen(function* () {
-              const notes = refused[index]!.map((file) => `文件名在这台电脑上不能用，没有放入：${file}`);
+              const notes = refused[index]!.map(
+                (file) => `文件名在这台电脑上不能用，没有放入：${file}`,
+              );
               yield* attempt(() =>
-                RelayPackage.moveContents(RelayPackage.unpackedFilesDir(tempDir, index), folderPath),
+                RelayPackage.moveContents(
+                  RelayPackage.unpackedFilesDir(tempDir, index),
+                  folderPath,
+                ),
               );
               const threadsHere = manifest.threads.flatMap((thread, at) =>
                 thread.folder === index
@@ -735,9 +764,10 @@ export const layer = HttpRouter.use((router) =>
                 .pipe(Effect.mapError(failWith("建不了项目")));
               return { projectId, notes, threadsHere, folder: { ...folder, git } };
             }).pipe(
-              Effect.catchTag("PlatformError", (cause) =>
-                Effect.fail(new RelayFailure({ message: "新文件夹写不进去", cause })),
-              ),
+              Effect.catchTags({
+                PlatformError: (cause) =>
+                  Effect.fail(new RelayFailure({ message: "新文件夹写不进去", cause })),
+              }),
               // No project points at the new folder yet, so nothing of the person's is in it.
               Effect.onError(() =>
                 fs.remove(folderPath, { recursive: true, force: true }).pipe(Effect.ignore),
@@ -766,8 +796,6 @@ export const layer = HttpRouter.use((router) =>
         }),
       );
 
-    // ------------------------------------------------------------ routes
-
     const context = yield* Effect.context<EnvironmentAuth.EnvironmentAuth>();
     const authenticate = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -789,11 +817,8 @@ export const layer = HttpRouter.use((router) =>
       }
     });
 
-    const body = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        return yield* Schema.decodeUnknownEffect(schema)(yield* request.json);
-      }).pipe(Effect.mapError(failWith("请求格式不对")));
+    const body = <A>(schema: Schema.ConstraintDecoder<A>) =>
+      HttpServerRequest.schemaBodyJson(schema).pipe(Effect.mapError(failWith("请求格式不对")));
 
     const answer = <A, R>(work: Effect.Effect<A, RelayFailure, R>) =>
       authenticate.pipe(
@@ -829,9 +854,7 @@ export const layer = HttpRouter.use((router) =>
       "POST",
       `${PREFIX}/send`,
       answer(
-        body(SendInput).pipe(
-          Effect.flatMap((input) => startJob((report) => send(input, report))),
-        ),
+        body(SendInput).pipe(Effect.flatMap((input) => startJob((report) => send(input, report)))),
       ),
     );
     yield* router.add("GET", `${PREFIX}/inbox`, answer(inbox));

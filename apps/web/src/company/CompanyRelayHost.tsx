@@ -3,7 +3,8 @@ import { useEffect } from "react";
 import { DialogWindow } from "../components/DialogWindow";
 import { RelayInboxDialog } from "./RelayInboxDialog";
 import { RelaySendDialog } from "./RelaySendDialog";
-import { useRelayStore, watchRelayStatus } from "./relayStore";
+import { watchRelayStatus } from "./relayApi";
+import { useRelayStore } from "./relayStore";
 
 /** Both relay dialogs, mounted once at the root. */
 export function CompanyRelayHost() {

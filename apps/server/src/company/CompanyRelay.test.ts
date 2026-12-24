@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exercises the relay's plain Node modules on real files
-import { execFileSync } from "node:child_process";
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the relay's plain Node modules on real files
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -12,7 +12,13 @@ import * as DateTime from "effect/DateTime";
 import { chooseModel } from "./CompanyRelay.ts";
 import { ArchiveTooLargeError, readArchive, writeArchive } from "./relayArchive.ts";
 import * as RelayCrypto from "./relayCrypto.ts";
-import { arrivalMessage, collectConversation, describeOperation, safeFileName } from "./relayDocs.ts";
+import {
+  arrivalMessage,
+  collectConversation,
+  describeOperation,
+  restoreContext,
+  safeFileName,
+} from "./relayDocs.ts";
 import {
   bundleGit,
   isSafeRelativePath,
@@ -46,13 +52,17 @@ describe("relayCrypto", () => {
     const wrapped = RelayCrypto.wrapContentKey(key, receiver.publicKey, id);
     expect(RelayCrypto.unwrapContentKey(wrapped, receiver, id)).toEqual(key);
     expect(() => RelayCrypto.unwrapContentKey(wrapped, other, id)).toThrow();
-    expect(() => RelayCrypto.unwrapContentKey(wrapped, receiver, RelayCrypto.newRelayId())).toThrow();
+    expect(() =>
+      RelayCrypto.unwrapContentKey(wrapped, receiver, RelayCrypto.newRelayId()),
+    ).toThrow();
   });
 
   it("refuses a block moved to another place or changed", () => {
     const key = RelayCrypto.newContentKey();
     const sealed = RelayCrypto.seal(key, RelayCrypto.chunkContext("a", 0, 2), Buffer.from("内容"));
-    expect(RelayCrypto.open(key, RelayCrypto.chunkContext("a", 0, 2), sealed).toString()).toBe("内容");
+    expect(RelayCrypto.open(key, RelayCrypto.chunkContext("a", 0, 2), sealed).toString()).toBe(
+      "内容",
+    );
     expect(() => RelayCrypto.open(key, RelayCrypto.chunkContext("a", 1, 2), sealed)).toThrow();
     sealed[14] = sealed[14]! ^ 1;
     expect(() => RelayCrypto.open(key, RelayCrypto.chunkContext("a", 0, 2), sealed)).toThrow();
@@ -65,7 +75,9 @@ describe("relayCrypto", () => {
       .subarray(-32)
       .toString("base64");
     const payload = JSON.stringify({ kind: "receivers", nonce: "n1", data: { receivers: [] } });
-    const signature = NodeCrypto.sign(null, Buffer.from(payload), pair.privateKey).toString("base64");
+    const signature = NodeCrypto.sign(null, Buffer.from(payload), pair.privateKey).toString(
+      "base64",
+    );
     const answer = { payload, signature, kind: "receivers", nonce: "n1", serverKey };
     expect(RelayCrypto.verifySignedAnswer(answer)).toEqual({ receivers: [] });
     expect(() => RelayCrypto.verifySignedAnswer({ ...answer, nonce: "n2" })).toThrow("签名");
@@ -100,8 +112,12 @@ describe("relayArchive", () => {
       ["run.sh", 0, true],
     ]);
     const ignore = async () => {};
-    await expect(readArchive({ ...limits, maxBytes: 1_000, onEntry: ignore })).rejects.toThrow("太大");
-    await expect(readArchive({ ...limits, maxEntries: 1, onEntry: ignore })).rejects.toThrow("太大");
+    await expect(readArchive({ ...limits, maxBytes: 1_000, onEntry: ignore })).rejects.toThrow(
+      "太大",
+    );
+    await expect(readArchive({ ...limits, maxEntries: 1, onEntry: ignore })).rejects.toThrow(
+      "太大",
+    );
     await expect(
       writeArchive({ file: `${file}2`, entries, maxBytes: 1_000 }),
     ).rejects.toBeInstanceOf(ArchiveTooLargeError);
@@ -137,14 +153,18 @@ describe("relayFiles", () => {
       scanProjectFolder({ folder: NodeOS.homedir(), ...scanOptions }),
     ).rejects.toBeInstanceOf(ProjectFolderError);
     await expect(
-      scanProjectFolder({ folder: temp, homeDir: "/nowhere", privateDirs: [NodePath.join(temp, "x")] }),
+      scanProjectFolder({
+        folder: temp,
+        homeDir: "/nowhere",
+        privateDirs: [NodePath.join(temp, "x")],
+      }),
     ).rejects.toBeInstanceOf(ProjectFolderError);
   });
 
   it("carries a checkout's history and uncommitted work", async () => {
     const repo = NodePath.join(temp, "repo");
     const git = (cwd: string, ...args: ReadonlyArray<string>) =>
-      execFileSync("git", args, { cwd, encoding: "utf8" });
+      NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" });
     write("repo/kept.txt", "1\n");
     write("repo/gone.txt", "x\n");
     git(repo, "init", "-q", "-b", "功能/一");
@@ -181,7 +201,16 @@ describe("relayFiles", () => {
   });
 
   it("never writes outside the new folder or into .git", () => {
-    for (const path of ["../a", "a/../b", "/a", "a//b", ".git/hooks/x", "x/.GIT/config", "a\0b", ""]) {
+    for (const path of [
+      "../a",
+      "a/../b",
+      "/a",
+      "a//b",
+      ".git/hooks/x",
+      "x/.GIT/config",
+      "a\0b",
+      "",
+    ]) {
       expect(isSafeRelativePath(path, "win32")).toBe(false);
       expect(isSafeRelativePath(path, "darwin")).toBe(false);
     }
@@ -215,7 +244,11 @@ describe("relayDocs", () => {
     const collected = collectConversation({
       title: "报表",
       items: [
-        item({ type: "user_message", text: "看图", attachments: [image, { ...image, id: "lost" }] }),
+        item({
+          type: "user_message",
+          text: "看图",
+          attachments: [image, { ...image, id: "lost" }],
+        }),
         item({ type: "command_execution", input: "dir", output: "``` 输出", exitCode: 0 }),
         item({ type: "reasoning", text: "内部思考" }),
         item({ type: "assistant_message", text: "  " }),
@@ -228,12 +261,59 @@ describe("relayDocs", () => {
       ["assistant", "好了"],
     ]);
     expect(collected.messages[0]!.attachments).toEqual([
-      { file: "1-图_1.png", type: "image", name: "图:1.png", mimeType: "image/png", sizeBytes: 3 },
+      {
+        file: "1-图_1.png",
+        type: "image",
+        name: "图:1.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        sourceId: "i",
+      },
     ]);
     expect(collected.notes).toEqual(["附件「图:1.png」没有带上：文件找不到了"]);
     expect(collected.operationCount).toBe(1);
     expect(collected.operationsMarkdown).toContain("````\n``` 输出\n````");
     expect(collected.conversationMarkdown).not.toContain("内部思考");
+  });
+
+  it("carries what a message's links stand for, under the new attachment ids", () => {
+    const file = {
+      version: 1,
+      contextId: "file_1",
+      label: "需求.txt",
+      kind: "file",
+      attachmentId: "old-1",
+      name: "需求.txt",
+      mimeType: "text/plain",
+      sizeBytes: 3,
+    };
+    const mention = {
+      version: 1,
+      contextId: "mention_1",
+      label: "a.ts",
+      kind: "mention",
+      path: "src/a.ts",
+    };
+    const collected = collectConversation({
+      title: "引用",
+      items: [
+        item({
+          type: "user_message",
+          text: "[需求.txt](t3-context://v1/file/file_1)",
+          context: { version: 1, records: [file, mention] },
+        }),
+        item({ type: "user_message", text: "没有引用", context: { version: 1, records: [] } }),
+      ],
+      available: () => null,
+    });
+    expect(collected.messages[1]).not.toHaveProperty("records");
+    const sent = JSON.parse(JSON.stringify(collected.messages[0]!.records)) as Array<unknown>;
+    expect(restoreContext(sent, new Map([["old-1", "new-1"]]))?.records).toEqual([
+      { ...file, attachmentId: "new-1" },
+      mention,
+    ]);
+    // Records from a newer version that this one cannot read must not stop a restore.
+    expect(restoreContext([{ nonsense: true }, mention], new Map())?.records).toEqual([mention]);
   });
 
   it("keeps the newest messages of a very long conversation and says so", () => {

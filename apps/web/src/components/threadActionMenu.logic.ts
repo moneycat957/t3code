@@ -1,3 +1,4 @@
+import { RELAY_SEND_LABEL } from "../company/relayLabels";
 import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
@@ -503,7 +504,7 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
-      ...(state.canRelay ? [{ id: "company-relay" as const, label: "发送接力…" }] : []),
+      ...(state.canRelay ? [{ id: "company-relay" as const, label: RELAY_SEND_LABEL }] : []),
       ...submenuOrSingle(
         {
           id: "hand-off",
@@ -654,7 +655,7 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     ...(state.canRelay
-      ? [{ id: "company-relay" as const, label: "发送接力…", icon: "send" }]
+      ? [{ id: "company-relay" as const, label: RELAY_SEND_LABEL, icon: "send" }]
       : []),
     ...(state.canTurnIntoProject
       ? [

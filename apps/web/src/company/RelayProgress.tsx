@@ -1,5 +1,5 @@
 import { Spinner } from "../components/ui/spinner";
-import type { RelayJob } from "./relayStore";
+import type { RelayJob } from "./relayApi";
 
 export function RelayProgress({ job }: { readonly job: RelayJob }) {
   const percent = job.progress === null ? null : Math.round(job.progress * 100);

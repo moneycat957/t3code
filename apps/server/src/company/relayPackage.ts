@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/extends-native-error -- Plain promise code over many files; CompanyRelay.ts turns its errors into RelayFailure.
 /**
  * Company fork: builds, uploads, downloads and unpacks relay packages. Plain promise code over
  * files on disk; CompanyRelay.ts reads threads for it and creates the restored ones.
@@ -7,7 +8,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { ArchiveTooLargeError, readArchive, writeArchive, type ArchiveEntry } from "./relayArchive.ts";
+import {
+  ArchiveTooLargeError,
+  readArchive,
+  writeArchive,
+  type ArchiveEntry,
+} from "./relayArchive.ts";
 import * as RelayClient from "./relayClient.ts";
 import * as RelayCrypto from "./relayCrypto.ts";
 import {
@@ -69,7 +75,10 @@ async function* packageEntries(input: {
 }): AsyncGenerator<ArchiveEntry> {
   yield { path: MANIFEST, data: text(JSON.stringify(input.manifest)) };
   for (const [index, thread] of input.threads.entries()) {
-    yield { path: `threads/${index}/${CONVERSATION_FILE}`, data: text(thread.conversationMarkdown) };
+    yield {
+      path: `threads/${index}/${CONVERSATION_FILE}`,
+      data: text(thread.conversationMarkdown),
+    };
     yield { path: `threads/${index}/${OPERATIONS_FILE}`, data: text(thread.operationsMarkdown) };
     for (const attachment of thread.attachments) {
       yield {
@@ -82,7 +91,10 @@ async function* packageEntries(input: {
   let done = 0;
   for (const [index, folder] of input.folders.entries()) {
     if (folder.bundlePath !== null) {
-      yield { path: `folders/${index}/git.bundle`, data: await NodeFSP.readFile(folder.bundlePath) };
+      yield {
+        path: `folders/${index}/git.bundle`,
+        data: await NodeFSP.readFile(folder.bundlePath),
+      };
     }
     for (const file of folder.files) {
       // A file deleted since the scan is no longer part of the project.

@@ -140,9 +140,9 @@ describe("turnCounts", () => {
   });
 
   it("dates a turn by when it finished", () => {
-    expect(turnCounts(report(turn("late", usage(5, 1), DEC_3_LATER)), DEC_4_NOON)?.epochMillis).toBe(
-      DEC_3_LATER,
-    );
+    expect(
+      turnCounts(report(turn("late", usage(5, 1), DEC_3_LATER)), DEC_4_NOON)?.epochMillis,
+    ).toBe(DEC_3_LATER);
   });
 });
 
@@ -194,7 +194,10 @@ describe("ledger", () => {
 
   it("drops old uploaded days but keeps old days that were never sent", () => {
     const longAgo = JUN_1_NOON;
-    const sent = { ...addTurn(parseLedger(""), counted("old", 1, 1, longAgo), longAgo)!, dirty: {} };
+    const sent = {
+      ...addTurn(parseLedger(""), counted("old", 1, 1, longAgo), longAgo)!,
+      dirty: {},
+    };
     expect(Object.keys(addTurn(sent, counted("new", 1, 1), DEC_3_NOON)!.days)).toEqual([
       "2026-12-03",
     ]);

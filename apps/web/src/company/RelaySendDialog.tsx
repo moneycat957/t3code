@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-untranslated-copy -- Only this fork's users see these texts, so they are plain Chinese.
 import type { ThreadId } from "@t3tools/contracts";
 import { useEffect, useId, useState } from "react";
 
@@ -20,10 +21,10 @@ import {
   formatRelaySize,
   relayRequest,
   runRelayJob,
-  useRelayStore,
   type RelayJob,
   type RelayPreview,
-} from "./relayStore";
+} from "./relayApi";
+import { useRelayStore } from "./relayStore";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -177,9 +178,7 @@ export function RelaySendDialog({ threadIds }: { readonly threadIds: ReadonlyArr
                 ))}
                 {includeFiles && skipped.length > 0 ? (
                   <details className="pl-6 text-muted-foreground text-xs">
-                    <summary className="cursor-pointer">
-                      有 {skipped.length} 个文件不会带上
-                    </summary>
+                    <summary className="cursor-pointer">有 {skipped.length} 个文件不会带上</summary>
                     <ul className="mt-1 max-h-32 overflow-y-auto wrap-anywhere">
                       {skipped.map((file) => (
                         <li key={file.path}>

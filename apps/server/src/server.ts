@@ -1010,7 +1010,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
-    CompanyRelay.layer,
+    CompanyRelay.layer.pipe(Layer.provide(RuntimeLayer.layerEventSink)),
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,

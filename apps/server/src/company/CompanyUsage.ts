@@ -1,11 +1,6 @@
 /**
- * Company fork: keeps per-day token totals for every provider turn and reports them to the
- * company usage server. The desktop app writes `<baseDir>/company/activation.json` when a
- * colleague enters an activation code; until then usage is kept locally and sent later.
- *
- * Only counts, provider and model ids leave the machine: never prompts, paths or thread ids.
- *
- * @module CompanyUsage
+ * Company fork: reports per-day token totals to the company server once the desktop app has
+ * activated. Only counts, provider and model ids leave the machine: never prompts or paths.
  */
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -224,10 +219,9 @@ export const make = Effect.gen(function* () {
   const activationPath = path.join(companyDir, "activation.json");
   const tempLedgerPath = `${ledgerPath}.tmp`;
 
-  const initial = yield* fs.readFileString(ledgerPath).pipe(
-    Effect.map(parseLedger),
-    Effect.orElseSucceed(emptyLedger),
-  );
+  const initial = yield* fs
+    .readFileString(ledgerPath)
+    .pipe(Effect.map(parseLedger), Effect.orElseSucceed(emptyLedger));
   const ledgerRef = yield* Ref.make(initial);
   const lock = yield* Semaphore.make(1);
   const revokedRef = yield* Ref.make(false);
@@ -330,7 +324,9 @@ export const make = Effect.gen(function* () {
     Effect.andThen(Effect.forever(report.pipe(Effect.andThen(Effect.sleep(REPORT_INTERVAL))))),
     Effect.forkScoped,
   );
-  yield* Effect.addFinalizer(() => report.pipe(Effect.timeout(SHUTDOWN_SEND_TIMEOUT), Effect.ignore));
+  yield* Effect.addFinalizer(() =>
+    report.pipe(Effect.timeout(SHUTDOWN_SEND_TIMEOUT), Effect.ignore),
+  );
 
   return { record };
 });

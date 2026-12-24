@@ -182,6 +182,7 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { relaySendManyLabel } from "../company/relayLabels";
 import { canRelayThread, openRelaySend } from "../company/relayStore";
 import {
   buildThreadRouteParams,
@@ -3117,7 +3118,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 : []),
             ],
             relayThreads.length > 0
-              ? [{ id: "company-relay", label: `发送接力… (${relayThreads.length})` }]
+              ? [{ id: "company-relay", label: relaySendManyLabel(relayThreads.length) }]
               : [],
             [
               {

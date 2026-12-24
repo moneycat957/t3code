@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-untranslated-copy -- Only this fork's users see these texts, so they are plain Chinese.
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
@@ -20,11 +21,11 @@ import {
   refreshRelayStatus,
   relayRequest,
   runRelayJob,
-  useRelayStore,
   type RelayInbox,
   type RelayJob,
   type RestoreResult,
-} from "./relayStore";
+} from "./relayApi";
+import { useRelayStore } from "./relayStore";
 
 type Package = RelayInbox["packages"][number];
 
@@ -59,6 +60,7 @@ export function RelayInboxDialog() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the inbox once per opening
   useEffect(() => {
     void load();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per opening
   }, []);
 
   const restore = async (entry: Package) => {

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalTimers:off -- Plain promise code that uploads and downloads large blocks with an AbortSignal.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/extends-native-error -- Plain promise code that uploads and downloads large blocks with an AbortSignal.
 /**
  * Company fork: talks to the relay endpoints of the company server (company/usage-server).
  *
@@ -105,7 +105,8 @@ async function withRetries<A>(signal: AbortSignal | undefined, run: () => Promis
       return await run();
     } catch (error) {
       signal?.throwIfAborted();
-      const lasting = error instanceof RelayServerError && error.status >= 400 && error.status < 500;
+      const lasting =
+        error instanceof RelayServerError && error.status >= 400 && error.status < 500;
       if (lasting || attempt === CHUNK_ATTEMPTS) throw error;
       await new Promise((resolve) => setTimeout(resolve, 1_000 * 2 ** attempt));
     }
