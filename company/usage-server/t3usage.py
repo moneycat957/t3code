@@ -61,7 +61,7 @@ RELAY_SIGNING_KEY = os.environ.get("T3USAGE_RELAY_SIGNING_KEY", "")
 RELAY_KEEP_DAYS = 30
 RELAY_MAX_PACKAGE_BYTES = 110 * 1024 * 1024
 RELAY_MAX_CHUNK_BYTES = 4 * 1024 * 1024 + 64
-RELAY_MAX_CHUNKS = 64
+RELAY_MAX_CHUNKS = 512  # 0.1.1701 起每块 64–256 KB，之前每块 4 MB
 RELAY_MAX_HEADER_CHARS = 200_000
 RELAY_TOTAL_BYTES = int(os.environ.get("T3USAGE_RELAY_TOTAL_BYTES", str(3 * 1024**3)))
 RELAY_MIN_FREE_BYTES = int(os.environ.get("T3USAGE_RELAY_MIN_FREE_BYTES", str(2 * 1024**3)))
@@ -635,6 +635,14 @@ def relay_put_chunk(auth_header: str | None, package_id: str, index: int, data: 
 
 def relay_complete(auth_header: str | None, package_id: str) -> dict:
     with connect() as conn:
+        device = authenticate_device(conn, auth_header)
+        # 网络差时客户端可能没收到上一次的答复，会再问一次
+        done = conn.execute(
+            "SELECT expires_at FROM relay_packages WHERE id = ? AND sender_device_id = ? AND ready = 1",
+            (package_id, device["id"]),
+        ).fetchone()
+        if done is not None:
+            return {"ok": True, "expiresAt": done["expires_at"]}
         package = relay_own_upload(conn, auth_header, package_id)
         folder = relay_package_dir(package_id)
         sizes = [
@@ -727,6 +735,16 @@ def relay_delete(auth_header: str | None, package_id: str) -> dict:
     return {"ok": True}
 
 
+def relay_received_bytes(package_id: str) -> int:
+    total = 0
+    for file in relay_package_dir(package_id).glob("*.bin"):
+        try:
+            total += file.stat().st_size
+        except FileNotFoundError:
+            pass
+    return total
+
+
 def relay_admin_list() -> dict:
     with connect() as conn:
         rows = conn.execute(
@@ -739,7 +757,10 @@ def relay_admin_list() -> dict:
         "enabled": bool(RELAY_SIGNING_KEY),
         "usedBytes": sum(row["size_bytes"] for row in rows),
         "totalBytes": RELAY_TOTAL_BYTES,
-        "packages": [dict(row) for row in rows],
+        "packages": [
+            {**dict(row), "received_bytes": row["size_bytes"] if row["ready"] else relay_received_bytes(row["id"])}
+            for row in rows
+        ],
     }
 
 

@@ -4,7 +4,10 @@ const $ = (selector) => document.querySelector(selector);
 const state = { from: "", to: "", summary: null, people: [] };
 
 function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+  return String(value ?? "").replace(
+    /[&<>"']/g,
+    (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch],
+  );
 }
 
 function fmtTokens(value) {
@@ -22,7 +25,13 @@ function fmtTime(iso) {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleString("zh-CN", {
+    hour12: false,
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function total(row) {
@@ -64,8 +73,6 @@ async function api(path, options = {}) {
   return data;
 }
 
-// ------------------------------------------------------------ 登录
-
 function showLogin() {
   $("#app").hidden = true;
   $("#login").hidden = false;
@@ -83,7 +90,10 @@ $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("#login-error").textContent = "";
   try {
-    await api("api/login", { method: "POST", body: JSON.stringify({ password: $("#password").value }) });
+    await api("api/login", {
+      method: "POST",
+      body: JSON.stringify({ password: $("#password").value }),
+    });
     $("#password").value = "";
     await showApp();
   } catch (error) {
@@ -95,8 +105,6 @@ $("#logout").addEventListener("click", async () => {
   await api("api/logout", { method: "POST" }).catch(() => {});
   showLogin();
 });
-
-// ------------------------------------------------------------ 时间范围
 
 function setRange(kind) {
   const today = isoDate(new Date());
@@ -136,13 +144,13 @@ for (const id of ["#from", "#to"]) {
     if (!$("#from").value || !$("#to").value) return;
     state.from = $("#from").value;
     state.to = $("#to").value;
-    document.querySelectorAll("[data-range]").forEach((button) => button.classList.remove("active"));
+    document
+      .querySelectorAll("[data-range]")
+      .forEach((button) => button.classList.remove("active"));
     updateExportLink();
     loadSummary();
   });
 }
-
-// ------------------------------------------------------------ 汇总
 
 async function loadSummary() {
   try {
@@ -170,7 +178,10 @@ function renderKpis(data) {
     ["有用量的人数", `${active} / ${data.people.length}`],
   ];
   $("#kpis").innerHTML = tiles
-    .map(([label, value]) => `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div></div>`)
+    .map(
+      ([label, value]) =>
+        `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div></div>`,
+    )
     .join("");
 }
 
@@ -186,7 +197,12 @@ function niceMax(value) {
 function renderChart(data) {
   const container = $("#chart");
   const days = daysBetween(data.from, data.to);
-  const byDay = new Map(days.map((day) => [day, { day, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, turns: 0 }]));
+  const byDay = new Map(
+    days.map((day) => [
+      day,
+      { day, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, turns: 0 },
+    ]),
+  );
   for (const row of data.daily) {
     const entry = byDay.get(row.day);
     if (!entry) continue;
@@ -204,7 +220,10 @@ function renderChart(data) {
   const margin = { top: 8, right: 8, bottom: 24, left: 64 };
   const height = 220;
   const minSlot = 10;
-  const width = Math.max(container.clientWidth || 600, margin.left + margin.right + days.length * minSlot);
+  const width = Math.max(
+    container.clientWidth || 600,
+    margin.left + margin.right + days.length * minSlot,
+  );
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
   const slot = plotWidth / days.length;
@@ -217,8 +236,12 @@ function renderChart(data) {
   for (let i = 0; i <= 4; i += 1) {
     const value = (yMax / 4) * i;
     const yy = y(value);
-    parts.push(`<line class="grid" x1="${margin.left}" x2="${width - margin.right}" y1="${yy}" y2="${yy}" />`);
-    parts.push(`<text class="axis" x="${margin.left - 8}" y="${yy + 4}" text-anchor="end">${fmtTokens(value)}</text>`);
+    parts.push(
+      `<line class="grid" x1="${margin.left}" x2="${width - margin.right}" y1="${yy}" y2="${yy}" />`,
+    );
+    parts.push(
+      `<text class="axis" x="${margin.left - 8}" y="${yy + 4}" text-anchor="end">${fmtTokens(value)}</text>`,
+    );
   }
   const labelEvery = Math.ceil(days.length / Math.max(1, Math.floor(plotWidth / 56)));
   series.forEach((entry, index) => {
@@ -238,13 +261,19 @@ function renderChart(data) {
         `V${bottom}`,
         "Z",
       ].join(" ");
-      parts.push(`<rect class="bar-hit" data-index="${index}" x="${margin.left + index * slot}" y="${margin.top}" width="${slot}" height="${plotHeight}" />`);
+      parts.push(
+        `<rect class="bar-hit" data-index="${index}" x="${margin.left + index * slot}" y="${margin.top}" width="${slot}" height="${plotHeight}" />`,
+      );
       parts.push(`<path class="bar" d="${path}" />`);
     } else {
-      parts.push(`<rect class="bar-hit" data-index="${index}" x="${margin.left + index * slot}" y="${margin.top}" width="${slot}" height="${plotHeight}" />`);
+      parts.push(
+        `<rect class="bar-hit" data-index="${index}" x="${margin.left + index * slot}" y="${margin.top}" width="${slot}" height="${plotHeight}" />`,
+      );
     }
     if (index % labelEvery === 0) {
-      parts.push(`<text class="axis" x="${x + barWidth / 2}" y="${height - 6}" text-anchor="middle">${entry.day.slice(5)}</text>`);
+      parts.push(
+        `<text class="axis" x="${x + barWidth / 2}" y="${height - 6}" text-anchor="middle">${entry.day.slice(5)}</text>`,
+      );
     }
   });
   container.innerHTML = `<svg width="${width}" height="${height}" role="img" aria-label="每日总 token 柱状图">${parts.join("")}</svg>`;
@@ -296,7 +325,8 @@ function renderPeopleTable(data) {
 function renderMatrix(data) {
   const days = daysBetween(data.from, data.to);
   if (days.length > 62) {
-    $("#matrix-table").innerHTML = `<tbody><tr><td class="muted">范围超过 62 天，这张表不显示，请缩短范围或导出 CSV。</td></tr></tbody>`;
+    $("#matrix-table").innerHTML =
+      `<tbody><tr><td class="muted">范围超过 62 天，这张表不显示，请缩短范围或导出 CSV。</td></tr></tbody>`;
     return;
   }
   const cells = new Map();
@@ -307,13 +337,16 @@ function renderMatrix(data) {
       const tds = days
         .map((day) => {
           const row = cells.get(`${person.id}|${day}`);
-          return row ? `<td title="${fmtExact(total(row))}">${fmtTokens(total(row))}</td>` : `<td class="muted">·</td>`;
+          return row
+            ? `<td title="${fmtExact(total(row))}">${fmtTokens(total(row))}</td>`
+            : `<td class="muted">·</td>`;
         })
         .join("");
       return `<tr><td>${escapeHtml(person.name)}</td>${tds}</tr>`;
     })
     .join("");
-  $("#matrix-table").innerHTML = `<thead><tr><th>姓名</th>${head}</tr></thead><tbody>${body}</tbody>`;
+  $("#matrix-table").innerHTML =
+    `<thead><tr><th>姓名</th>${head}</tr></thead><tbody>${body}</tbody>`;
 }
 
 function renderModels(data) {
@@ -334,8 +367,6 @@ function renderModels(data) {
     <tbody>${rows || `<tr><td colspan="6" class="muted">这段时间没有用量。</td></tr>`}</tbody>`;
 }
 
-// ------------------------------------------------------------ 人员管理
-
 async function loadPeople() {
   try {
     const data = await api("api/people");
@@ -348,7 +379,8 @@ async function loadPeople() {
 
 function relayBadge(device) {
   if (!device.relay_receiver) return "";
-  if (!device.relay_fingerprint) return '<span class="badge">接收接力：等这台电脑打开 T3 Code</span>';
+  if (!device.relay_fingerprint)
+    return '<span class="badge">接收接力：等这台电脑打开 T3 Code</span>';
   return `<span class="badge" title="和这台电脑「对话接力」窗口里显示的指纹一致才对">接收接力 · 指纹 ${escapeHtml(device.relay_fingerprint)}</span>`;
 }
 
@@ -395,14 +427,35 @@ $("#people-admin").addEventListener("click", async (event) => {
   try {
     if (button.dataset.person) {
       const person = state.people.find((p) => String(p.id) === button.dataset.person);
-      if (action === "disable" && !confirm(`停用「${person.name}」？停用后他的所有设备都会停止上报，需要重新激活。`)) return;
-      if (action === "regenerate-code" && !confirm(`给「${person.name}」换一个新激活码？旧激活码立即失效，已激活的设备不受影响。`)) return;
-      const result = await api(`api/people/${button.dataset.person}/${action}`, { method: "POST", body: "{}" });
-      if (result.code) $("#add-result").innerHTML = `「${escapeHtml(person.name)}」的新激活码：<code>${escapeHtml(result.code)}</code>`;
+      if (
+        action === "disable" &&
+        !confirm(`停用「${person.name}」？停用后他的所有设备都会停止上报，需要重新激活。`)
+      )
+        return;
+      if (
+        action === "regenerate-code" &&
+        !confirm(`给「${person.name}」换一个新激活码？旧激活码立即失效，已激活的设备不受影响。`)
+      )
+        return;
+      const result = await api(`api/people/${button.dataset.person}/${action}`, {
+        method: "POST",
+        body: "{}",
+      });
+      if (result.code)
+        $("#add-result").innerHTML =
+          `「${escapeHtml(person.name)}」的新激活码：<code>${escapeHtml(result.code)}</code>`;
     } else if (button.dataset.device) {
       if (action === "revoke" && !confirm("移除这台设备？它下次启动时需要重新输入激活码。")) return;
-      if (action === "relay-on" && !confirm("让这台电脑接收同事发来的对话接力？之后同事发送的对话，这台电脑都能打开。")) return;
-      if (action === "relay-off" && !confirm("取消这台电脑的接收接力？它将收不到新的接力，密钥也会重新登记。")) return;
+      if (
+        action === "relay-on" &&
+        !confirm("让这台电脑接收同事发来的对话接力？之后同事发送的对话，这台电脑都能打开。")
+      )
+        return;
+      if (
+        action === "relay-off" &&
+        !confirm("取消这台电脑的接收接力？它将收不到新的接力，密钥也会重新登记。")
+      )
+        return;
       await api(`api/devices/${button.dataset.device}/${action}`, { method: "POST", body: "{}" });
     }
     await Promise.all([loadPeople(), loadSummary()]);
@@ -421,7 +474,8 @@ $("#add-form").addEventListener("submit", async (event) => {
   };
   try {
     const result = await api("api/people", { method: "POST", body: JSON.stringify(payload) });
-    $("#add-result").innerHTML = `已新增「${escapeHtml(result.person.name)}」，激活码：<code>${escapeHtml(result.person.code)}</code>（发给本人，在 T3 Code 第一次启动时输入）`;
+    $("#add-result").innerHTML =
+      `已新增「${escapeHtml(result.person.name)}」，激活码：<code>${escapeHtml(result.person.code)}</code>（发给本人，在 T3 Code 第一次启动时输入）`;
     form.reset();
     form.maxDevices.value = 3;
     await Promise.all([loadPeople(), loadSummary()]);
@@ -429,8 +483,6 @@ $("#add-form").addEventListener("submit", async (event) => {
     $("#add-result").innerHTML = `<span class="error">${escapeHtml(error.message)}</span>`;
   }
 });
-
-// ------------------------------------------------------------ 对话接力
 
 function fmtSize(bytes) {
   const n = Number(bytes || 0);
@@ -458,7 +510,7 @@ function renderRelay(data) {
         <td class="text muted">${escapeHtml(row.device_name)}</td>
         <td>${fmtTime(row.created_at)}</td>
         <td>${fmtSize(row.size_bytes)}</td>
-        <td>${row.ready ? (row.restored_at ? `已恢复 ${fmtTime(row.restored_at)}` : "等待恢复") : "还在上传"}</td>
+        <td>${row.ready ? (row.restored_at ? `已恢复 ${fmtTime(row.restored_at)}` : "等待恢复") : `还在上传 ${Math.floor((row.received_bytes / row.size_bytes) * 100)}%`}</td>
         <td class="muted">${fmtTime(new Date(row.expires_at * 1000).toISOString())}</td>
         <td><button type="button" class="danger" data-relay="${escapeHtml(row.id)}">删除</button></td>
       </tr>`,

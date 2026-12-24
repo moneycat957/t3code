@@ -11,6 +11,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { RelaySendingPill } from "../../company/RelaySendingPill";
 import { relayInboxLabel } from "../../company/relayLabels";
 import { openRelayInbox, useRelayStore } from "../../company/relayStore";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -373,6 +374,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     <SidebarFooter className="@container">
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+        <RelaySendingPill />
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>

@@ -1,7 +1,7 @@
 import { Spinner } from "../components/ui/spinner";
 import type { RelayJob } from "./relayApi";
 
-export function RelayProgress({ job }: { readonly job: RelayJob }) {
+export function RelayProgress({ job }: { readonly job: Pick<RelayJob, "step" | "progress"> }) {
   const percent = job.progress === null ? null : Math.round(job.progress * 100);
   return (
     <div className="flex flex-col gap-1.5" role="status">

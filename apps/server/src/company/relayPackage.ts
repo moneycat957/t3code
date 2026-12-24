@@ -34,7 +34,9 @@ import {
 
 const MB = 1024 * 1024;
 export const MAX_PACKAGE_BYTES = 100 * MB;
-const CHUNK_BYTES = 4 * MB;
+const MIN_BLOCK_BYTES = MB / 16;
+/** The server takes up to 512. */
+const MAX_BLOCKS = 400;
 const MANIFEST = "manifest.json";
 
 /** An expected refusal; its message is shown as it is. */
@@ -48,6 +50,13 @@ export interface RelayReceiver {
   readonly deviceName: string;
   readonly publicKey: string;
 }
+
+/**
+ * Blocks are small, so that one gets through in seconds on an uplink of a few KB per second and a
+ * dropped connection costs little. Large packages get larger ones, up to 256 KB.
+ */
+export const blockBytes = (packageBytes: number) =>
+  Math.max(1, Math.ceil(packageBytes / MAX_BLOCKS / MIN_BLOCK_BYTES)) * MIN_BLOCK_BYTES;
 
 /** The step a job is in and how far it got, from 0 to 1 when that is known. */
 export type ReportStep = (step: string, progress?: number) => void;
@@ -145,7 +154,8 @@ export async function sendPackage(input: {
       { cause: error },
     );
   });
-  const chunkCount = Math.ceil(size / CHUNK_BYTES);
+  const chunkBytes = blockBytes(size);
+  const chunkCount = Math.ceil(size / chunkBytes);
   report("正在加密上传", 0);
   await RelayClient.post(
     connection,
@@ -169,22 +179,25 @@ export async function sendPackage(input: {
   try {
     const handle = await NodeFSP.open(file, "r");
     try {
-      for (let index = 0; index < chunkCount; index++) {
-        signal.throwIfAborted();
-        const plain = Buffer.alloc(Math.min(CHUNK_BYTES, size - index * CHUNK_BYTES));
-        await handle.read(plain, 0, plain.byteLength, index * CHUNK_BYTES);
-        const sealed = RelayCrypto.seal(
-          contentKey,
-          RelayCrypto.chunkContext(packageId, index, chunkCount),
-          plain,
-        );
-        await RelayClient.putChunk(connection, packageId, index, new Uint8Array(sealed), signal);
-        report("正在加密上传", (index + 1) / chunkCount);
-      }
+      await RelayClient.eachBlock({
+        count: chunkCount,
+        transfer: async (index, stop) => {
+          const plain = Buffer.alloc(Math.min(chunkBytes, size - index * chunkBytes));
+          await handle.read(plain, 0, plain.byteLength, index * chunkBytes);
+          const sealed = RelayCrypto.seal(
+            contentKey,
+            RelayCrypto.chunkContext(packageId, index, chunkCount),
+            plain,
+          );
+          await RelayClient.putChunk(connection, packageId, index, new Uint8Array(sealed), stop);
+        },
+        onProgress: (done) => report("正在加密上传", done / chunkCount),
+        signal,
+      });
     } finally {
       await handle.close();
     }
-    await RelayClient.post(connection, `/packages/${packageId}/complete`, {}, signal);
+    await RelayClient.completeUpload(connection, packageId, signal);
   } catch (error) {
     // The server also drops unfinished uploads after a day.
     await RelayClient.post(connection, `/packages/${packageId}/abort`, {}).catch(() => undefined);
@@ -246,12 +259,25 @@ export async function receivePackage(input: {
   const file = NodePath.join(dir, "package.bin");
   const handle = await NodeFSP.open(file, "wx", 0o600);
   try {
-    for (let index = 0; index < entry.chunkCount; index++) {
-      report("正在下载", index / entry.chunkCount);
-      const sealed = await RelayClient.getChunk(connection, entry.id, index, signal);
+    const block = async (index: number, stop: AbortSignal) => {
+      const sealed = await RelayClient.getChunk(connection, entry.id, index, stop);
       const context = RelayCrypto.chunkContext(entry.id, index, entry.chunkCount);
-      await handle.write(RelayCrypto.open(contentKey, context, sealed));
-    }
+      return RelayCrypto.open(contentKey, context, sealed);
+    };
+    report("正在下载", 0);
+    // Every block but the last is as long as the first, which places the others in the file.
+    const first = await block(0, signal);
+    await handle.write(first, 0, first.byteLength, 0);
+    report("正在下载", 1 / entry.chunkCount);
+    await RelayClient.eachBlock({
+      count: entry.chunkCount - 1,
+      transfer: async (rest, stop) => {
+        const plain = await block(rest + 1, stop);
+        await handle.write(plain, 0, plain.byteLength, (rest + 1) * first.byteLength);
+      },
+      onProgress: (done) => report("正在下载", (done + 1) / entry.chunkCount),
+      signal,
+    });
   } finally {
     await handle.close();
   }

@@ -76,6 +76,8 @@ class RelayFailure extends Schema.TaggedError<RelayFailure>()("RelayFailure", {
 
 interface Job {
   readonly id: string;
+  /** The threads being sent; null for a restore. */
+  readonly sends: ReadonlyArray<ThreadId> | null;
   state: "running" | "done" | "failed";
   step: string;
   progress: number | null;
@@ -252,9 +254,11 @@ export const layer = HttpRouter.use((router) =>
     const jobs = new Map<string, Job>();
     const startJob = Effect.fn("CompanyRelay.startJob")(function* (
       work: (report: RelayPackage.ReportStep) => Effect.Effect<unknown, RelayFailure>,
+      sends: ReadonlyArray<ThreadId> | null = null,
     ) {
       const job: Job = {
         id: RelayCrypto.newRelayId(),
+        sends,
         state: "running",
         step: "正在准备",
         progress: null,
@@ -292,6 +296,9 @@ export const layer = HttpRouter.use((router) =>
       );
       return { jobId: job.id };
     });
+
+    const runningSend = () =>
+      Array.from(jobs.values()).find((job) => job.state === "running" && job.sends !== null);
 
     const withTempDir = <A>(use: (dir: string) => Effect.Effect<A, RelayFailure>) => {
       const dir = path.join(tempRoot, RelayCrypto.newRelayId());
@@ -863,7 +870,26 @@ export const layer = HttpRouter.use((router) =>
       "POST",
       `${PREFIX}/send`,
       answer(
-        body(SendInput).pipe(Effect.flatMap((input) => startJob((report) => send(input, report)))),
+        Effect.gen(function* () {
+          const input = yield* body(SendInput);
+          // Two at once would only share the same uplink.
+          if (runningSend() !== undefined) {
+            return yield* new RelayFailure({
+              message: "上一个接力还在发送，等它发完或停止后再发",
+            });
+          }
+          return yield* startJob((report) => send(input, report), input.threadIds);
+        }),
+      ),
+    );
+    yield* router.add(
+      "GET",
+      `${PREFIX}/sending`,
+      answer(
+        Effect.sync(() => {
+          const job = runningSend();
+          return { sending: job === undefined ? null : { jobId: job.id, threadIds: job.sends } };
+        }),
       ),
     );
     yield* router.add("GET", `${PREFIX}/inbox`, answer(inbox));

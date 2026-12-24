@@ -175,6 +175,30 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(self.signed("/api/v1/relay/receivers", self.sender["token"])["receivers"], [])
         self.assertEqual(self.create([b"123"])[1], 409)
 
+    def test_small_blocks(self):
+        """0.1.1701 起的小块：分块数、重复完成、后台看到的进度。"""
+        self.make_receiver()
+        token = self.sender["token"]
+        package, status, result = self.create([b"x" * 10] * 440)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.create([b"x"], chunkCount=t3usage.RELAY_MAX_CHUNKS + 1)[1], 400)
+        base = f"/api/v1/relay/packages/{package}"
+        for index in range(0, 440, 2):
+            self.assertEqual(self.request("POST", f"{base}/chunks/{index}", b"x" * 10, token=token)[0], 200)
+
+        def listed():
+            rows = self.request("GET", "/admin/api/relay", cookie=self.cookie)[1]["packages"]
+            return next(row for row in rows if row["id"] == package)
+
+        self.assertEqual(listed()["received_bytes"], 2200)
+        self.assertEqual(self.request("POST", f"{base}/complete", {}, token=token)[0], 409)
+        for index in range(1, 440, 2):
+            self.request("POST", f"{base}/chunks/{index}", b"x" * 10, token=token)
+        self.assertEqual(self.request("POST", f"{base}/complete", {}, token=token)[0], 200)
+        self.assertEqual(self.request("POST", f"{base}/complete", {}, token=token)[0], 200)
+        self.assertEqual(self.request("POST", f"{base}/complete", {}, token=self.outsider["token"])[0], 404)
+        self.assertEqual(listed()["received_bytes"], 4400)
+
     def test_signing_key_missing(self):
         t3usage.RELAY_SIGNING_KEY = ""
         try:

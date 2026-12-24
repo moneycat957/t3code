@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import { chooseModel } from "./CompanyRelay.ts";
+import { blockBytes, MAX_PACKAGE_BYTES } from "./relayPackage.ts";
 import { ArchiveTooLargeError, readArchive, writeArchive } from "./relayArchive.ts";
 import * as RelayCrypto from "./relayCrypto.ts";
 import {
@@ -123,6 +124,18 @@ describe("relayArchive", () => {
     ).rejects.toBeInstanceOf(ArchiveTooLargeError);
     NodeFS.truncateSync(file, 100_000);
     await expect(readArchive({ ...limits, onEntry: ignore })).rejects.toThrow();
+  });
+});
+
+describe("blockBytes", () => {
+  it("keeps blocks small and within what the server takes", () => {
+    const kb = 1024;
+    expect(blockBytes(1)).toBe(64 * kb);
+    expect(blockBytes(5_000_000)).toBe(64 * kb);
+    expect(blockBytes(MAX_PACKAGE_BYTES)).toBe(256 * kb);
+    for (const size of [1, 26_214_400, 26_214_401, 60_000_000, MAX_PACKAGE_BYTES]) {
+      expect(Math.ceil(size / blockBytes(size))).toBeLessThanOrEqual(400);
+    }
   });
 });
 

@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-untranslated-copy -- Only this fork's users see these texts, so they are plain Chinese.
 /**
  * Company fork: conversation relay ("对话接力") in the app. Talks to this machine's own T3 Code
  * server (apps/server/src/company/CompanyRelay.ts), which packs, encrypts and uploads.
@@ -7,13 +8,16 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { useRelayStore } from "./relayStore";
+import { sameThreads, useRelayStore, type RelayDraft } from "./relayStore";
 
 const JOB_POLL_MS = 700;
 const STATUS_POLL_MS = 5 * 60_000;
+/** This machine's own server not answering for this many polls ends the watching. */
+const MAX_MISSED_POLLS = 10;
 
 export interface RelayPreview {
   readonly receivers: ReadonlyArray<{ readonly name: string; readonly deviceName: string }>;
@@ -105,6 +109,71 @@ export async function runRelayJob(
   }
 }
 
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+async function followSend(jobId: string, draft: RelayDraft): Promise<void> {
+  const { threadIds } = draft;
+  const show = (step: string, progress: number | null) =>
+    useRelayStore.setState({ outgoing: { jobId, threadIds, step, progress }, failed: null });
+  show("正在准备", null);
+  try {
+    let missed = 0;
+    let job: RelayJob;
+    for (;;) {
+      try {
+        job = await relayRequest<RelayJob>("/job", { jobId });
+        missed = 0;
+      } catch (cause) {
+        // fetch throws a TypeError when nothing answers; anything else is the server's own answer.
+        if (!(cause instanceof TypeError) || ++missed > MAX_MISSED_POLLS) throw cause;
+        await new Promise((resolve) => window.setTimeout(resolve, JOB_POLL_MS));
+        continue;
+      }
+      if (job.state !== "running") break;
+      show(job.step, job.progress);
+      await new Promise((resolve) => window.setTimeout(resolve, JOB_POLL_MS));
+    }
+    if (job.state === "failed") throw new Error(job.error ?? "发送失败");
+    const { receivers } = job.result as { readonly receivers: ReadonlyArray<string> };
+    useRelayStore.setState(({ sending }) => ({
+      outgoing: null,
+      sending: sameThreads(sending, threadIds) ? null : sending,
+    }));
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: "接力已发送",
+        description: `${receivers.join("、")}可以在自己的 T3 Code 里恢复并接着做。`,
+      }),
+    );
+  } catch (cause) {
+    const message = errorText(cause);
+    useRelayStore.setState({ outgoing: null, failed: { ...draft, message } });
+    if (sameThreads(useRelayStore.getState().sending, threadIds)) return;
+    toastManager.add(
+      stackedThreadToast({ type: "error", title: "接力没有发出去", description: message }),
+    );
+  }
+}
+
+/** Resolves once the send is under way. The store then has how far it is, and a toast how it ended. */
+export async function startRelaySend(draft: RelayDraft): Promise<void> {
+  const { jobId } = await relayRequest<{ readonly jobId: string }>("/send", draft);
+  void followSend(jobId, draft);
+}
+
+/** Picks up a send this window did not start itself, or lost by reloading. */
+async function adoptRunningSend(): Promise<void> {
+  const { sending } = await relayRequest<{
+    readonly sending: {
+      readonly jobId: string;
+      readonly threadIds: ReadonlyArray<ThreadId>;
+    } | null;
+  }>("/sending");
+  if (sending === null || useRelayStore.getState().outgoing !== null) return;
+  void followSend(sending.jobId, { threadIds: sending.threadIds, includeFiles: true, note: "" });
+}
+
 export async function refreshRelayStatus(): Promise<void> {
   try {
     const status = await relayRequest<{ readonly receiver: boolean; readonly waiting: number }>(
@@ -123,8 +192,12 @@ export function watchRelayStatus(): () => void {
     (environmentId) => useRelayStore.setState({ environmentId }),
     { immediate: true },
   );
-  void refreshRelayStatus();
-  const timer = window.setInterval(() => void refreshRelayStatus(), STATUS_POLL_MS);
+  const refresh = () => {
+    void refreshRelayStatus();
+    void adoptRunningSend().catch(() => undefined);
+  };
+  refresh();
+  const timer = window.setInterval(refresh, STATUS_POLL_MS);
   return () => {
     stopEnvironment();
     window.clearInterval(timer);

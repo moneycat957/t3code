@@ -1,15 +1,23 @@
-// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/extends-native-error -- Plain promise code that uploads and downloads large blocks with an AbortSignal.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/extends-native-error, effecttsgo/node-builtin-import -- Plain promise code that uploads and downloads large blocks with an AbortSignal.
 /**
  * Company fork: talks to the relay endpoints of the company server (company/usage-server).
  *
  * @module relayClient
  */
+import * as NodeTimersPromises from "node:timers/promises";
+
 import { newNonce, verifySignedAnswer } from "./relayCrypto.ts";
 
 const REQUEST_TIMEOUT_MS = 20_000;
-/** A 4 MB block on a slow office uplink. */
+/** One block. Packages from before 0.1.1701 have blocks of 4 MB, newer ones of at most 256 KB. */
 const CHUNK_TIMEOUT_MS = 180_000;
-const CHUNK_ATTEMPTS = 4;
+const CHUNK_ATTEMPTS = 8;
+const MAX_RETRY_DELAY_MS = 15_000;
+const MAX_PARALLEL_BLOCKS = 4;
+const FAST_BLOCK_MS = 3_000;
+const SLOW_BLOCK_MS = 15_000;
+/** Answers to a stalled or crowded connection, not to a wrong request. */
+const PASSING_STATUSES = new Set([408, 429]);
 
 export interface RelayConnection {
   readonly serverUrl: string;
@@ -106,10 +114,56 @@ async function withRetries<A>(signal: AbortSignal | undefined, run: () => Promis
     } catch (error) {
       signal?.throwIfAborted();
       const lasting =
-        error instanceof RelayServerError && error.status >= 400 && error.status < 500;
+        error instanceof RelayServerError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        !PASSING_STATUSES.has(error.status);
       if (lasting || attempt === CHUNK_ATTEMPTS) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 1_000 * 2 ** attempt));
+      const delay = Math.min(1_000 * 2 ** attempt, MAX_RETRY_DELAY_MS);
+      await NodeTimersPromises.setTimeout(delay, undefined, { signal });
     }
+  }
+}
+
+/**
+ * Runs `transfer` for every block. One at a time until blocks move quickly, so that a slow uplink is
+ * not split between several blocks that then all time out.
+ */
+export async function eachBlock(input: {
+  readonly count: number;
+  readonly transfer: (index: number, signal: AbortSignal) => Promise<void>;
+  readonly onProgress: (done: number) => void;
+  readonly signal: AbortSignal;
+}): Promise<void> {
+  const stop = new AbortController();
+  const signal = AbortSignal.any([input.signal, stop.signal]);
+  const running = new Set<Promise<void>>();
+  let next = 0;
+  let done = 0;
+  let parallel = 1;
+  const run = async (index: number) => {
+    const startedAt = performance.now();
+    await input.transfer(index, signal);
+    const took = performance.now() - startedAt;
+    if (took < FAST_BLOCK_MS) parallel = Math.min(parallel + 1, MAX_PARALLEL_BLOCKS);
+    else if (took > SLOW_BLOCK_MS) parallel = 1;
+    done += 1;
+    input.onProgress(done);
+  };
+  try {
+    while (done < input.count) {
+      input.signal.throwIfAborted();
+      while (running.size < parallel && next < input.count) {
+        const block: Promise<void> = run(next).finally(() => running.delete(block));
+        running.add(block);
+        next += 1;
+      }
+      await Promise.race(running);
+    }
+  } catch (error) {
+    stop.abort();
+    await Promise.allSettled(running);
+    throw error;
   }
 }
 
@@ -129,6 +183,14 @@ export const putChunk = (
     const path = `/packages/${packageId}/chunks/${index}`;
     await (await request(connection, path, init, CHUNK_TIMEOUT_MS, signal)).arrayBuffer();
   });
+
+/** Repeating this is harmless: the server answers a finished upload the same way again. */
+export const completeUpload = (
+  connection: RelayConnection,
+  packageId: string,
+  signal?: AbortSignal,
+): Promise<void> =>
+  withRetries(signal, () => post(connection, `/packages/${packageId}/complete`, {}, signal));
 
 export const getChunk = (
   connection: RelayConnection,
