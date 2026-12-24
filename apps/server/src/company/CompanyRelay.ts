@@ -225,6 +225,19 @@ export const layer = HttpRouter.use((router) =>
       return { server, pair, waiting: Number(me.waiting ?? 0) };
     });
 
+    /**
+     * For the menus. A receiver whose key no longer matches the registered one still counts, so the
+     * inbox button stays and opening it says what is wrong.
+     */
+    const status = receiverState.pipe(
+      Effect.map(({ pair, waiting }) => ({ receiver: pair !== undefined, waiting })),
+      Effect.catchIf(
+        ({ cause }) =>
+          cause instanceof RelayClient.RelayServerError && cause.code === "key_mismatch",
+        () => Effect.succeed({ receiver: true, waiting: 0 }),
+      ),
+    );
+
     const receivers = Effect.fn("CompanyRelay.receivers")(function* (
       server: RelayClient.RelayConnection,
     ) {
@@ -840,15 +853,7 @@ export const layer = HttpRouter.use((router) =>
         Effect.provideContext(context),
       );
 
-    yield* router.add(
-      "GET",
-      `${PREFIX}/status`,
-      answer(
-        receiverState.pipe(
-          Effect.map(({ pair, waiting }) => ({ receiver: pair !== undefined, waiting })),
-        ),
-      ),
-    );
+    yield* router.add("GET", `${PREFIX}/status`, answer(status));
     yield* router.add(
       "POST",
       `${PREFIX}/preview`,

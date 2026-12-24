@@ -51,6 +51,7 @@
   要让同事重新发。
 - **保存**：每个包最大 110 MB，全部最多 3 GB，30 天后自动删除，也可以在后台或收件箱里提前删。
 - 换接收电脑：后台「电脑」里先「取消接收接力」，再把新电脑「设为接收接力」。
+- 接收电脑重装过系统或丢了私钥：点收件箱会提示「接力密钥变了」，在后台把它的「接收接力」关掉再打开就能重新接收。
 - 代码：`apps/server/src/company/relay*.ts` 和 `CompanyRelay.ts`、`apps/web/src/company/`、
   服务端 `company/usage-server/t3usage.py`。服务端签名私钥是 `.env` 里的 `T3USAGE_RELAY_SIGNING_KEY`，
   对应的公钥写在 `relayCrypto.ts` 里；换私钥就要同时换公钥并重新发版。
