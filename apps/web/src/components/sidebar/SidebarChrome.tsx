@@ -1,10 +1,17 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  InboxIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { openRelayInbox, useRelayStore } from "../../company/relayStore";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -227,6 +234,30 @@ function SidebarUtilityItem({
   );
 }
 
+/** Company fork: the relay inbox, only on machines the admin lets receive relays. */
+function CompanyRelaySidebarItem() {
+  const receiver = useRelayStore((state) => state.receiver);
+  const waiting = useRelayStore((state) => state.waiting);
+  if (!receiver) return null;
+  return (
+    <SidebarUtilityItem
+      icon={
+        <>
+          <InboxIcon />
+          {waiting > 0 ? (
+            <span
+              aria-hidden
+              className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+            />
+          ) : null}
+        </>
+      }
+      label={waiting > 0 ? `对话接力（${waiting} 个等着恢复）` : "对话接力"}
+      onClick={openRelayInbox}
+    />
+  );
+}
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
@@ -322,6 +353,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <CompanyRelaySidebarItem />
         </>
       )}
       <SidebarThreadUndoNotice />

@@ -43,6 +43,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { canRelayThread, openRelaySend } from "../company/relayStore";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -177,6 +178,7 @@ export function useThreadActionMenu(input: {
           readCanMoveThreadWorkspace(threadRef.environmentId),
         canContinueElsewhere:
           threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+        canRelay: canRelayThread(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
@@ -341,6 +343,9 @@ export function useThreadActionMenu(input: {
           return;
         case "continue-elsewhere":
           openThreadHandoffDialog(threadRef);
+          return;
+        case "company-relay":
+          openRelaySend([threadRef.threadId]);
           return;
         case "share-guest":
           openGuestShareDialog(threadRef);

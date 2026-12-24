@@ -76,7 +76,7 @@ async function showApp() {
   $("#login").hidden = true;
   $("#app").hidden = false;
   if (!state.from) setRange("7");
-  await Promise.all([loadSummary(), loadPeople()]);
+  await Promise.all([loadSummary(), loadPeople(), loadRelay()]);
 }
 
 $("#login-form").addEventListener("submit", async (event) => {
@@ -346,6 +346,12 @@ async function loadPeople() {
   }
 }
 
+function relayBadge(device) {
+  if (!device.relay_receiver) return "";
+  if (!device.relay_fingerprint) return '<span class="badge">接收接力：等这台电脑打开 T3 Code</span>';
+  return `<span class="badge" title="和这台电脑「对话接力」窗口里显示的指纹一致才对">接收接力 · 指纹 ${escapeHtml(device.relay_fingerprint)}</span>`;
+}
+
 function renderPeopleAdmin() {
   if (state.people.length === 0) {
     $("#people-admin").innerHTML = `<p class="hint">还没有人员。</p>`;
@@ -360,7 +366,9 @@ function renderPeopleAdmin() {
             ${escapeHtml(device.device_name || "未命名设备")} · ${escapeHtml(device.os)} · 版本 ${escapeHtml(device.app_version || "?")}
             · 最后在线 ${fmtTime(device.last_seen_at)}
             ${device.revoked ? '<span class="badge off">已移除</span>' : ""}
+            ${relayBadge(device)}
             <button type="button" data-device="${device.id}" data-action="${device.revoked ? "restore" : "revoke"}">${device.revoked ? "恢复" : "移除"}</button>
+            ${device.revoked && !device.relay_receiver ? "" : `<button type="button" data-device="${device.id}" data-action="${device.relay_receiver ? "relay-off" : "relay-on"}">${device.relay_receiver ? "取消接收接力" : "设为接收接力"}</button>`}
           </li>`,
         )
         .join("");
@@ -393,6 +401,8 @@ $("#people-admin").addEventListener("click", async (event) => {
       if (result.code) $("#add-result").innerHTML = `「${escapeHtml(person.name)}」的新激活码：<code>${escapeHtml(result.code)}</code>`;
     } else if (button.dataset.device) {
       if (action === "revoke" && !confirm("移除这台设备？它下次启动时需要重新输入激活码。")) return;
+      if (action === "relay-on" && !confirm("让这台电脑接收同事发来的对话接力？之后同事发送的对话，这台电脑都能打开。")) return;
+      if (action === "relay-off" && !confirm("取消这台电脑的接收接力？它将收不到新的接力，密钥也会重新登记。")) return;
       await api(`api/devices/${button.dataset.device}/${action}`, { method: "POST", body: "{}" });
     }
     await Promise.all([loadPeople(), loadSummary()]);
@@ -418,6 +428,56 @@ $("#add-form").addEventListener("submit", async (event) => {
   } catch (error) {
     $("#add-result").innerHTML = `<span class="error">${escapeHtml(error.message)}</span>`;
   }
+});
+
+// ------------------------------------------------------------ 对话接力
+
+function fmtSize(bytes) {
+  const n = Number(bytes || 0);
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+async function loadRelay() {
+  try {
+    renderRelay(await api("api/relay"));
+  } catch (error) {
+    $("#relay-summary").innerHTML = `<span class="error">${escapeHtml(error.message)}</span>`;
+  }
+}
+
+function renderRelay(data) {
+  $("#relay-summary").textContent = data.enabled
+    ? `已用 ${fmtSize(data.usedBytes)} / ${fmtSize(data.totalBytes)}。内容在同事电脑上已经加密，这里看不到标题和内容；30 天后自动删除。`
+    : "服务器还没有开启对话接力（缺少 T3USAGE_RELAY_SIGNING_KEY）。";
+  const rows = data.packages
+    .map(
+      (row) => `<tr>
+        <td>${escapeHtml(row.person_name)}</td>
+        <td class="text muted">${escapeHtml(row.device_name)}</td>
+        <td>${fmtTime(row.created_at)}</td>
+        <td>${fmtSize(row.size_bytes)}</td>
+        <td>${row.ready ? (row.restored_at ? `已恢复 ${fmtTime(row.restored_at)}` : "等待恢复") : "还在上传"}</td>
+        <td class="muted">${fmtTime(new Date(row.expires_at * 1000).toISOString())}</td>
+        <td><button type="button" class="danger" data-relay="${escapeHtml(row.id)}">删除</button></td>
+      </tr>`,
+    )
+    .join("");
+  $("#relay-table").innerHTML = `
+    <thead><tr><th>发送人</th><th class="text">设备</th><th>时间</th><th>大小</th><th>状态</th><th>到期</th><th></th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="7" class="muted">现在没有接力包。</td></tr>`}</tbody>`;
+}
+
+$("#relay-table").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-relay]");
+  if (!button || !confirm("删除这个接力包？删除后接收人不能再恢复它。")) return;
+  try {
+    await api(`api/relay/${button.dataset.relay}/delete`, { method: "POST", body: "{}" });
+  } catch (error) {
+    alert(error.message);
+  }
+  await loadRelay();
 });
 
 window.addEventListener("resize", () => {

@@ -182,6 +182,7 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { canRelayThread, openRelaySend } from "../company/relayStore";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -3047,6 +3048,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         messages,
       );
       const groups = joinableGroups(selectedThreads);
+      const relayThreads = selectedThreads.filter((thread) => canRelayThread(thread.environmentId));
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           // Same groups as the single-thread menu: status, edit and organize, remove.
@@ -3114,6 +3116,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   )
                 : []),
             ],
+            relayThreads.length > 0
+              ? [{ id: "company-relay", label: `发送接力… (${relayThreads.length})` }]
+              : [],
             [
               {
                 id: "delete",
@@ -3128,6 +3133,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
+      if (clicked.value === "company-relay") {
+        openRelaySend(relayThreads.map((thread) => thread.id));
+        clearSelection();
+        return;
+      }
       const actionTargets =
         clicked.value === "unpin"
           ? pinnedSelectedThreads
@@ -3399,6 +3409,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canContinueElsewhere:
                   threadCanStartHandoff(thread.handoff) &&
                   readCanMoveThreads(threadRef.environmentId),
+                canRelay: canRelayThread(threadRef.environmentId),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                 canRename: !fromSearch,
                 // With Labs off, an open window still offers its way back.
@@ -3500,6 +3511,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "continue-elsewhere":
             openThreadHandoffDialog(threadRef);
+            return;
+          case "company-relay":
+            openRelaySend([threadRef.threadId]);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;

@@ -29,6 +29,7 @@ export type ThreadActionMenuId =
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
+  | "company-relay"
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -137,6 +138,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
+  /** Company fork: whether this thread can be sent as a conversation relay. */
+  readonly canRelay?: boolean;
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
@@ -500,6 +503,7 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
+      ...(state.canRelay ? [{ id: "company-relay" as const, label: "发送接力…" }] : []),
       ...submenuOrSingle(
         {
           id: "hand-off",
@@ -648,6 +652,9 @@ export function buildThreadActionMenuItems(
             disabled: state.isRunning,
           },
         ]
+      : []),
+    ...(state.canRelay
+      ? [{ id: "company-relay" as const, label: "发送接力…", icon: "send" }]
       : []),
     ...(state.canTurnIntoProject
       ? [
