@@ -21,6 +21,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -80,7 +81,7 @@ interface Job {
   progress: number | null;
   error: string | null;
   result: unknown;
-  fiber: Fiber.Fiber<void> | undefined;
+  fiber: Fiber.Fiber<unknown, RelayFailure> | undefined;
 }
 
 const attempt = <A>(run: (signal: AbortSignal) => Promise<A>) =>
@@ -257,11 +258,14 @@ export const layer = HttpRouter.use((router) =>
         job.step = step;
         job.progress = progress ?? null;
       }).pipe(
-        Effect.map((result) => {
-          job.result = result;
-          job.state = "done";
-        }),
-        Effect.catchCause((cause) => {
+        // Unlike a catch, this also runs when the person cancels, which interrupts the fiber.
+        Effect.onExit((exit) => {
+          if (Exit.isSuccess(exit)) {
+            job.result = exit.value;
+            job.state = "done";
+            return Effect.void;
+          }
+          const { cause } = exit;
           job.state = "failed";
           job.error = Cause.hasInterruptsOnly(cause)
             ? "已取消"
@@ -711,7 +715,7 @@ export const layer = HttpRouter.use((router) =>
             const folderPath = yield* attempt(() =>
               RelayPackage.claimFolder(
                 restoreRoot,
-                `${RelayDocs.safeFileName(RelayPackage.folderBaseName(folder), "relay", 40)}-${stamp}`,
+                `${RelayDocs.safeFileName(folder.title, "relay", 40)}-${stamp}`,
               ),
             );
             const placed = yield* Effect.gen(function* () {

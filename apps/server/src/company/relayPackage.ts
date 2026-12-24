@@ -20,7 +20,6 @@ import {
   ATTACHMENTS_FOLDER,
   CONVERSATION_FILE,
   OPERATIONS_FILE,
-  type RelayFolder,
   type RelayHeader,
   type RelayManifest,
 } from "./relayDocs.ts";
@@ -324,6 +323,3 @@ export async function moveContents(from: string, to: string): Promise<void> {
     );
   }
 }
-
-export const folderBaseName = (folder: Pick<RelayFolder, "sourcePath" | "title">) =>
-  folder.sourcePath.split(/[\\/]/).findLast((segment) => segment !== "") ?? folder.title;
